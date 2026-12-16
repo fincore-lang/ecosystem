@@ -1,3 +1,5 @@
+> **Справка** · Избрани пакети. Проверете подписите за използваната версия на std.
+
 # FinCore standard library (`std/`)
 
 The standard library is a set of ordinary FinCore packages under `std/`.

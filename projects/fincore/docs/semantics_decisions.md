@@ -1,3 +1,5 @@
+> **Архив** · Решения 1–157 за ранните компилатори. Нормативният им обхват е исторически. Вижте [езиковия справочник](../../../specifications/README.md).
+
 # FinCore v0.1 — resolved spec ambiguities (binding for finc0 and compiler/)
 
 All decisions below (1–139) are folded into the consolidated specification [fincore_language_specification_v0_2.md](https://github.com/fincore-lang/fincore/blob/3d81fc4be7b8e2311293b55a36e925abcde3c6a9/fincore_language_specification_v0_2.md), the main reference. New decisions are added here and then to the specification.

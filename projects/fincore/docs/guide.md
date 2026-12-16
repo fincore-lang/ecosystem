@@ -1,3 +1,5 @@
+> **Справка** · Ръководство за v0.49. За днешната входна команда вижте [FinCore](../README.md).
+
 # FinCore v0.49 Language & Standard Library Guide
 
 FinCore compiles directly to **standalone static Linux x86_64 ELF64 machine code** — **zero `libc`, zero garbage collector, zero runtime VM**.

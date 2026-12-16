@@ -1610,9 +1610,11 @@ FINCORE_DIR тук означава директорията на хранили
 - [ ] Следващият изпълнител знае коя проверка да направи първо.
 
 <a id="backlog-zerolang"></a>
+Раздели 14–16 са дневник за конкретни ревизии. DONE се отнася до описаната промяна. Приемането на цял пакет остава по PRD §5, включително отрицателните случаи.
+
 ## 14. Допълнителен backlog (верификация, CI доказателства и agent-first UX)
 
-След приключване на M5 (статични `.rodata` инициализатори и релокации), следните 5 задачи са планирани за скорошна имплементация (приоритетно 14.1–14.3):
+Следващите записи пазят първоначалната мотивация, ревизиите и примери за проверка.
 
 ### 14.1. Двоен независим декодер (Dual-decoder verification) в `fcodegen` тестовете — **DONE (`fcodegen@aab3c93`)**
 - Имплементирано в `fcodegen/backend/x64/dual_decode.fc` + `dual_decode_test.fc` (fail-closed 1:1 проверка на граници, дължини, REX, opcode-и, ModRM/SIB регистри, displacements и immediates).
@@ -1657,7 +1659,7 @@ FINCORE_DIR тук означава директорията на хранили
 ### 15.4. Differential fuzzing срещу `go run` — **DONE (`scripts/fuzz_diff.py`, 10 генератора, 100/100 exact match)**
 - Имплементирано в `zerogo/scripts/fuzz_diff.py` и разширено с генератори за generics (`Box[T]` + generic funcs), `go` + buffered channels + `select`, и compound-assign/`++`/`--`/parallel-swap върху map/slice/pointer.
 
-## 16. Проверимост (M6–M8.8) и `--strict` диагностика по 4-те оси — **DONE (`fcodegen@0a42306`, `zerogo@d56f1f3`)**
+## 16. Отчет за отделни промени по M6–M8.8 и --strict при fcodegen@0a42306 и zerogo@d56f1f3
 - **M6.6–M6.7 (K9 затворен)**: константно сгъване на локални string конкатенации (`resolveConstStrVal` + `emitStrConcat`), `examples/hello.go` и `examples/fib.go` минават `--no-heap` с 0 heap ops.
 - **M7.1–M7.5 (K6 затворен)**: `CS_NumericPort`/`CS_NumericIP`/`CS_NumericHostPort`, `CS_ZeroStruct`, `len(nil)==cap(nil)==0`, 0 DNS/tzdata в `echo_server`, `alloc_overflow=false`, ELF `679 KiB` (-37%).
 - **M8.8**: per-fiber регионни арени `[R15+64..79]` във `fcodegen/backend/x64/runtime.fc` с правилен `LblRegionExit(0)` rewind до `baseChunk+32` + Win64 поддръжка; defer/fiber-safe `golower/region.fc` промотира `bufio.NewReader`/`NewReaderSize` в `handleConn`/`runClient` (`final_region_ops: 0→10`, `final_heap_ops: 204→196`).

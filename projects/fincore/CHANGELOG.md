@@ -1,3 +1,5 @@
+> **Архив** · Дневник за v0.2–v0.4. Заглавието Unreleased важи за този период. За следващи версии вижте [изданията](https://github.com/fincore-lang/fincore/releases).
+
 # Changelog
 
 Each `## vX.Y.Z` section is the release notes of that tag (the release

@@ -1,3 +1,5 @@
+> **Архив** · Отнася се за старото генериране на Go. runtime/fincrt липсва в текущия проект.
+
 # fincrt runtime API (codegen target)
 
 Authoritative source: runtime/fincrt/*.go (see doc.go for FinCore→Go name mapping).

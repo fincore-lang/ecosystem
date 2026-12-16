@@ -1,14 +1,9 @@
-[Documentation index](../../README.md) · [Source code](https://github.com/fincore-lang/fmir)
+[Documentation index](../../README.md) · [Source code](https://github.com/fincore-lang/fmir) · [Архив на предишното описание](https://github.com/fincore-lang/ecosystem/blob/81364c540223e0943305956cc5df97d940b2711f/projects/fmir/README.md)
 
-[High-MIR proposal](VISION.md) · [Migration analysis](ECOSYSTEM.md) · [Architecture review](../../reviews/2026-12-16.md)
+# fMIR
 
-# fMIR — Universal Proof-Carrying Zero-GC Mid-Level IR (Trusted Kernel)
+**Работещият интерфейс** е ir.Module с функции, блокове, типизирани инструкции и отделни таблици за аргументи и константи. Фронтендовете конструират модула програмно. Инструментите могат да го валидират, печатат, кодират и изпълняват с EvalVM в поддържания обхват.
 
-`fMIR` is the minimal, zero-dependency, proof-carrying intermediate representation and reference `EvalVM` oracle shared across the [`fincore-lang`](https://github.com/fincore-lang) 4-repo compiler stack:
+[CLI](https://github.com/fincore-lang/fmir/blob/e7b2d499bccfafb17394376d9bf6af56d5ca1117/main.fc) използва вграден пример. `bin/fmir dump` показва текста му, а `bin/fmir run` го изпълнява. Печатът не осигурява импорт на произволна програма. [Отчетът](../../STATUS.md) обяснява разликата между CLI и версията на модула.
 
-1. **`fincore-lang/fmir`** (this repo) — Core IR, layout types, MLIR/tMIR-style dialects, pure Layer-2 Total trusted validator, `.fmir` text & binary codecs, semantic diff, and `EvalVM` reference interpreter.
-2. **`fincore-lang/fsolve`** — Pure-FinCore CDCL SAT, Bitvector/LIA, CHC/Flix-Lattice Datalog, and `gamma-crown` floating-point bound solver.
-3. **`fincore-lang/fverify`** — Formal verification engine (Andersen 5-tier memory planner, CHC + CROWN value-range, RustHorn/Linear borrow & termination checker, TLA+ temporal checker, GPU gate, JSON evidence bundles).
-4. **`fincore-lang/fcodegen`** — Proof-preserving optimizer (E-Graph + ISLE + Alive2) and zero-toolchain native backends (x86-64 ELF64/PE32+, Wasm32, RP2040 UF2, AVR HEX).
-
-See [PLAN.md](PLAN.md) for the original four-project architecture. The High-MIR proposal describes the next design under discussion.
+**Предложеното ниво** е [High-MIR](VISION.md). [Съпоставката с кода](ECOSYSTEM.md) описва как да проверим идеята без да прекъсваме днешните потребители. [Архитектурата](../../ARCHITECTURE.md) определя границите между проектите, а [гаранциите](../../architecture/guarantees.md) уточняват кое е измерено и кое подлежи на доказване.

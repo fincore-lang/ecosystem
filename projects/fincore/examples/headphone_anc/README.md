@@ -1,3 +1,5 @@
+> **Справка** · Пример за аудио. Командите са спрямо хранилището fincore.
+
 # FinCore Dual-Mic Active Noise Cancellation (`examples/headphone_anc`)
 
 A 100% pure-FinCore, zero-libc, zero-GC, zero-heap Linux real-time **Dual-Mic Active Noise Cancellation (ANC)** application designed for **Laptop Built-in Mic + Logitech G335 Headset**.

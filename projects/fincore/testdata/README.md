@@ -1,3 +1,5 @@
+> **Справка** · Конвенции и маркери от ранния корпус. Старите команди зависят от версията на инструмента.
+
 # FinCore conformance corpus (`testdata/`)
 
 Conformance tests from spec section 13 ([fincore_language_specification_v0_2.md](https://github.com/fincore-lang/fincore/blob/3d81fc4be7b8e2311293b55a36e925abcde3c6a9/fincore_language_specification_v0_2.md)). Every compiler must pass every test

@@ -1,3 +1,5 @@
+> **Предложение** · Алтернативен синтаксис, статични гаранции и миграция. Етапите са част от предложението.
+
 # FinCore v2.0 Language Evolution Plan: The Ideal Universal `fMIR` Showcase
 
 > **Goal:** Make FinCore simultaneously **more pleasant and concise to write than Go / ZeroGo** and **far stronger in static mathematical guarantees**, serving as the flagship frontend demonstrating every capability of the language-agnostic [`fmir`](https://github.com/fincore-lang/fmir) + [`fsolve`](https://github.com/fincore-lang/fsolve) + [`fverify`](https://github.com/fincore-lang/fverify) + [`fcodegen`](https://github.com/fincore-lang/fcodegen) compiler infrastructure — without leaking any language-specific opcodes into `fMIR`.

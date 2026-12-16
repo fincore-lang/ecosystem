@@ -1,3 +1,5 @@
+> **Архив** · Описание на finc0. Днешният finc1 се изгражда от seed според [описанието на компилатора](../README.md).
+
 # bootstrap/ — Stage-0 Compiler `finc0` (Go, FROZEN at v0.1 Native)
 
 `finc0` is the Stage-0 bootstrap compiler written in Go. It compiles FinCore **v0.1 Native** directly into deterministic GNU GAS x86_64 assembly (`bootstrap/internal/codegen/amd64/`) and links it statically (`as` + `ld -static`) against `runtime/linux_amd64/` — with **zero `libc` and zero GC**.

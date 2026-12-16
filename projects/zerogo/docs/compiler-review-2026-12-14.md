@@ -1,3 +1,5 @@
+> **Анализ** · Измервания за конкретни ревизии от 14 декември.
+
 # Faster ZeroGo and finc, smaller native programs, and an honest heap contract
 
 Engineering review • 14 December 2026 • Linux amd64

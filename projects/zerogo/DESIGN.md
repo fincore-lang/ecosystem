@@ -1,3 +1,5 @@
+> **Архив** · Първоначална оценка. Нивата за памет и процентите за съвместимост са проектни цели.
+
 # ZeroGo — Architecture & Feasibility Study
 
 > **Mission:** Compile **100% standard Go** (no new syntax, no language dialect) directly to native machine code with **no tracing Garbage Collector**, carrying over every compiler breakthrough and static safety guarantee from **FinCore v0.52.1** that is mathematically and practically achievable without changing Go's syntax.

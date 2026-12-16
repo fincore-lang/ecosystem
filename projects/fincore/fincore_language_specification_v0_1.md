@@ -1,3 +1,5 @@
+> **Архив** · Спецификация за v0.1. Историята на v0.2 е в [справочника](../../specifications/README.md).
+
 > **Историческа версия:** заменена от [`fincore_language_specification_v0_2.md`](https://github.com/fincore-lang/fincore/blob/3d81fc4be7b8e2311293b55a36e925abcde3c6a9/fincore_language_specification_v0_2.md) — основната спецификация на FinCore.
 
 # FinCore — Техническа спецификация на езика, Go бекенда и самохостващия бутстрап компилатор (v0.1)
