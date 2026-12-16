@@ -223,14 +223,15 @@ SQLite пази неизменими обекти, връзки по позиц�
 
 ```text
 query(snapshot, signature, effects, bounds, trust)
+graph(snapshot)   -> compact JSON map (spec_id, body_id, proof_status, peak_bytes, callers)
 inspect(subject, contract | body | callers | evidence)
-propose(snapshot, edits, expected_bindings)
+propose / patch(snapshot, edits, expected_bindings)
 preview(proposal) -> affected, obligations, tests, memory_delta, trust_delta
-verify(proposal)  -> evidence, diagnostics
+verify / check --json(proposal) -> evidence, diagnostics (+ typed repair hints)
 publish(proposal, evidence) -> snapshot | conflict
 ```
 
-Търсенето по договор първо филтрира по индекси. После проверява съвместимостта. Кандидат без доказана съвместимост не се свързва автоматично. Диагностиката връща правило, възел, очаквано и получено, път през зависимостите и контрапример, когато има такъв.
+Търсенето по договор първо филтрира по индекси. После проверява съвместимостта. Кандидат без доказана съвместимост не се свързва автоматично. Диагностиката (`check --json`) връща стабилен код, правило, възел, очаквано и получено, път през зависимостите, контрапример и типизирани `repair` подсказки (напр. `add-branch-guard`, `strengthen-precondition`, `switch-strategy`, `needed_bytes`), така че агентите да поправят графа атомарно през `patch` без парсване на свободен текст. Компактната карта (`graph --json`) дава общия контекст на проекта с минимален обем данни.
 
 Скъпите проверки стават върху изолирана чернова. Кратка транзакция сверява прочетените и променяните връзки, политиката и зависимостите от заявки, включително новопоявили се потребители. При конфликт връща промененото допускане. Независими промени могат да се приложат върху новата версия само ако всички проверки остават валидни за общия резултат. Счупена междинна версия никога не става публична.
 

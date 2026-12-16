@@ -24,10 +24,10 @@
 | [A3](IMPLEMENTATION.md#a3) | A1 | Уточнени типове, договори, задължения и сертификати | M3, M4 |
 | [A4](IMPLEMENTATION.md#a4) | A3 | [Datalog възли в High-MIR, собственост, числени граници и завършване](IMPLEMENTATION.md#analysis) | M6, M7, M8 |
 | [A5](IMPLEMENTATION.md#a5) | A4 | Общ планировчик за паметта и сравнение със старите тиъри | M4, M5, M6 |
-| [A6](IMPLEMENTATION.md#a6) | A5 | Права и ресурси през спиране и приключване | M8, FIBERS |
+| [A6](IMPLEMENTATION.md#a6) | A5 | Права, ресурси през спиране, чисти локални региони и фини ефекти | M8, FIBERS |
 | [A7](IMPLEMENTATION.md#a7) | A5, A6 | Проверка на превода и физическия бюджет, включително фибри | M4, M5, M6, M9 |
-| [A8](IMPLEMENTATION.md#a8) | A7 | Самобутстрап върху High-MIR с Datalog, Go вход и DSP пример | F1, M2, M7, M8, M9 |
-| [A9](IMPLEMENTATION.md#a9) | A2, A3, A8 | Проверими промени от хора и агенти върху версии | M1, M3, M9, EDITOR |
+| [A8](IMPLEMENTATION.md#a8) | A7 | Самобутстрап върху High-MIR с Datalog+Lattices, Go вход и DSP пример | F1, M2, M7, M8, M9 |
+| [A9](IMPLEMENTATION.md#a9) | A2, A3, A8 | Проверими версии, `patch`, `graph --json` и `check --json` с repair подсказки | M1, M3, M9, EDITOR |
 
 [Планът за реализация](IMPLEMENTATION.md) определя тестовете за A0–A9. Първата обща проверка на A2 и A3 предхожда употребата на съхранени доказателства. A4–A8 могат да работят без база. Сравняваме машинния код още при A1, включваме малки входове от фронтендите рано и правим първи опит с два клиента след A2 и A3.
 
