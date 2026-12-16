@@ -89,6 +89,23 @@ def check_catalog():
     print(f'{len(originals)} originals, {len(ids)} ideas, {len(packages)} work packages')
 
 
+def check_stages():
+    stages = [f'A{i}' for i in range(10)]
+    sections = re.findall(r'^## (A\d+)\. ', read('IMPLEMENTATION.md'), re.M)
+    require(Counter(sections) == Counter(stages), 'Expected one section per stage A0–A9')
+    rows = re.findall(r'^\| \[(A\d+)\]\(IMPLEMENTATION.md#(a\d+)\) \| ([^|]+) \|',
+                      read('ROADMAP.md'), re.M)
+    require([row[0] for row in rows] == stages, 'Expected one roadmap row per stage A0–A9')
+    seen = set()
+    for stage, anchor, deps in rows:
+        require(anchor == stage.lower(), f'Wrong link for {stage}')
+        for dep in deps.split(', '):
+            require(dep in seen or (stage == 'A0' and dep == '—'),
+                    f'Unexpected or circular prerequisite {dep} for {stage}')
+        seen.add(stage)
+    print(f'{len(rows)} architecture stages')
+
+
 def check_workspace(folder):
     report = read('STATUS.md')
     for project in sorted((ROOT / 'projects').iterdir()):
@@ -116,6 +133,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     check_links()
     check_catalog()
+    check_stages()
     if args.workspace:
         check_workspace(args.workspace)
     if errors:
