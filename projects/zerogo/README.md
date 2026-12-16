@@ -1,5 +1,7 @@
 [Documentation index](../../README.md) · [Source code](https://github.com/fincore-lang/zerogo)
 
+[Vision](VISION.md) · [Requirements](docs/PRD.md) · [Implementation](docs/IMPLEMENTATION.md) · [Fibers](docs/FIBERS.md) · [ESP32](docs/ESP32.md) · [Editor](docs/EDITOR.md)
+
 # ZeroGo (`zerogo`)
 
 An independent, from-scratch, **zero-GC**, **zero-external-toolchain** native compiler for **100% standard Go** (zero extra syntax), written in [FinCore](https://github.com/fincore-lang/fincore).
@@ -128,4 +130,4 @@ gdb -ex "b main.main" /tmp/shapes_dbg
 - `golower/` — direct Go AST + `TypeEnv` → universal `fmir/ir.Module` lowering, whole-program AST reachability pruning (`reach.fc`), pure core-fMIR Go runtime helpers (`go_rt.fc`), Andersen refinement / 5-tier promotion / linear & typestate / progress / syscall contract verifier (`analyze.fc`), and relational VRange verifier (`vrange.fc`)
 - `fmir` + `fsolve` + `fverify` + `fcodegen` — universal language-agnostic IR, SMT/CHC solver, formal verifier, optimizer, and 8-target native codegen stack (`linux-amd64`, `windows-amd64`, `linux-arm64`, `linux-riscv64`, `wasm32`, `rp2040`, `avr`, `wgsl`)
 
-See [DESIGN.md](DESIGN.md) for the full architecture and roadmap, and [HANDOFF.md](HANDOFF.md) for current engineering status and next steps.
+See [DESIGN.md](DESIGN.md) for the full architecture and roadmap, and [PRD](docs/PRD.md) for the active plan. [HANDOFF.md](HANDOFF.md) records an earlier state.

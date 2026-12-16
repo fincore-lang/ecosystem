@@ -1,5 +1,7 @@
 [Documentation index](../../README.md) · [Source code](https://github.com/fincore-lang/fincore)
 
+[Language guide](docs/guide.md) · [Semantics](docs/semantics_decisions.md) · [Library](docs/stdlib.md) · [Runtime](docs/runtime_api.md) · [Tests](testdata/README.md) · [Changelog](CHANGELOG.md) · [Design v2](DESIGN_V2.md)
+
 # FinCore
 
 **FinCore** (`v0.49`) is a finitist systems programming language with **Go ergonomics** and **zero `unsafe` keyword** that compiles directly to **standalone native machine code** with **zero external toolchain** — **no `libc`, no garbage collector, no runtime VM, no `gcc`/`clang`/`lld`**.
