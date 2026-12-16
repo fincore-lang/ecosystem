@@ -1,0 +1,47 @@
+// FinCore S0. Lark EBNF. The start symbol accepts one module.
+start: "module" path imports* declaration+
+path: NAME ("." NAME)*
+imports: "use" path
+?declaration: "pub"? (alias | record | variant | function | rules)
+alias: "type" NAME generics? "=" ty
+record: "struct" NAME generics? "{" fields "}"
+variant: "enum" NAME generics? "{" case ("," case)* "}"
+case: NAME ["(" ty ")"]
+generics: "[" parameter ("," parameter)* "]"
+parameter: NAME ":" ("type" | NAME)
+fields: field ("," field)*
+field: NAME ":" ty
+ty: base ["where" expr]
+?base: path ["[" arg ("," arg)* "]"] | "&" "mut"? base
+?arg: base | NUMBER
+function: "fn" NAME generics? "(" [fields] ")" "->" ty ["requires" expr] ["ensures" expr] ["decreases" expr] ["budget" "{" fields_cost "}"] block
+fields_cost: NAME "<=" expr ("," NAME "<=" expr)*
+block: "{" statement* expr "}"
+?statement: binding | update | discard | iteration
+binding: ("let" | "var") NAME [":" ty] "=" expr ";"
+update: "set" place "=" expr ";"
+place: NAME ("." NAME | "[" expr "]")*
+discard: "do" expr ";"
+iteration: "for" NAME "in" expr ".." expr block
+?expr: disjunction
+?disjunction: conjunction ("||" conjunction)*
+?conjunction: comparison ("&&" comparison)*
+?comparison: sum [comparison_op sum]
+comparison_op: "==" | "!=" | "<=" | ">=" | "<" | ">"
+?sum: product (("+" | "-") product)*
+?product: prefix (("*" | "/" | "%") prefix)*
+?prefix: ("!" | "-" | "&" "mut"?) prefix | postfix
+?postfix: atom ("(" [args] ")" | "[" expr "]" | "." NAME)*
+args: expr ("," expr)*
+?atom: NAME | NUMBER | "true" | "false" | "self" | "result" | "(" ")" | "(" expr ")"
+     | "if" expr block "else" block
+     | "match" expr "{" arm ("," arm)* "}"
+arm: NAME ["(" NAME ")"] "=>" expr
+rules: "datalog" NAME "{" relation+ rule+ "}"
+relation: ("input" | "derive") NAME "(" NAME ("," NAME)* ")" ";"
+rule: fact "<-" fact ("," fact)* ";"
+fact: NAME "(" NAME ("," NAME)* ")"
+NAME: /[A-Za-z_][A-Za-z_0-9]*/
+NUMBER: /0|[1-9][0-9]*/
+%ignore /[ \t\r\n]+/
+%ignore /\/\/[^\n]*/

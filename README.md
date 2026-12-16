@@ -10,6 +10,7 @@
 | На какво пишем компилаторите и какво е fMIR | [Двата пътя с пример](IMPLEMENTATION.md#languages) |
 | Как изграждаме общата инфраструктура | [Архитектурни етапи A0–A9](IMPLEMENTATION.md) |
 | Какво следва и от какво зависи | [Пътна карта](ROADMAP.md) · [PRD](projects/zerogo/docs/PRD.md) · [Работно ръководство](projects/zerogo/docs/IMPLEMENTATION.md) |
+| Как се проектира новият синтаксис на FinCore | [Проект S0](specifications/fincore/DESIGN.md) · [Десет примера](specifications/fincore/EXAMPLES.md) |
 | Къде е описано езиковото поведение | [Спецификации и тестови корпуси](specifications/README.md) |
 | Какво предлагаме за High-MIR | [Проект на езика](projects/fmir/VISION.md) · [Сравнение с реализацията](projects/fmir/ECOSYSTEM.md) |
 | Кои алтернативи остават отворени | [Предложения](proposals/README.md) · [56 идеи за FinCore](proposals/FINCORE.md) |
