@@ -1,8 +1,8 @@
 # Къде е описано поведението
 
-## FinCore
+## FinCore (замразен bootstrap)
 
-**Предложение S0** · [Решения](fincore/DESIGN.md) · [Синтаксис](fincore/SYNTAX.md) · [Граматика](fincore/GRAMMAR.ebnf) · [Примери](fincore/EXAMPLES.md)
+**Архивиран експеримент S0 (спрян на 16 декември 2026 г.)** · [Мотиви и решение](fincore/DESIGN.md) · [Синтаксис S0](fincore/SYNTAX.md) · [Граматика](fincore/GRAMMAR.ebnf) · [Примери](fincore/EXAMPLES.md). Не проектираме нов човешки синтаксис за FinCore; наследникът за пряко авторство и самобутстрап на компилатора е [High-MIR](../projects/fmir/VISION.md) ([план](../IMPLEMENTATION.md#languages)).
 
 ### Наблюдавано поведение на finc
 

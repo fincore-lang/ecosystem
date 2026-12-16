@@ -1,4 +1,6 @@
-# Правила на FinCore S0
+> **Архив · спрян експеримент (16 декември 2026 г.).** Вижте [мотивите за спиране](DESIGN.md) и наследника [High-MIR](../../projects/fmir/VISION.md).
+
+# Правила на FinCore S0 (архив)
 
 [Мотиви и отворени въпроси](DESIGN.md) · [Lark EBNF](GRAMMAR.ebnf) · [Примери](EXAMPLES.md)
 
