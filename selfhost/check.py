@@ -33,7 +33,7 @@ hm = mir / "highmir"
 hm_core = [hm / f for f in ("types.fms", "int.fms", "graph.fms", "aggregate.fms", "float.fms", "eval.fms")]
 hm_all = [*hm_core, *(hm / f for f in ("effect.fms", "text.fms", "parse.fms", "validate.fms", "layout.fms", "lower.fms"))]
 x64_lib = [*ir_lib, *frame_lib, *(opt / f for f in ("types.fms", "inline.fms", "egraph.fms", "andersen.fms", "bce.fms", "opt.fms")),
-           *(x64 / f for f in ("types.fms", "minst.fms", "elf.fms", "lower.fms", "regalloc.fms")),
+           *(x64 / f for f in ("types.fms", "minst.fms", "elf.fms", "lower.fms", "regalloc.fms", "stack.fms")),
            root / "fcodegen/fmt/pe64.fms"]
 hello_fms = root / "fmir/examples/hello.fms"
 
@@ -141,6 +141,37 @@ def compile_k1(compiler_bin, src_bytes, out_path, timeout=30):
     return 0, len(res.stdout), res.stdout
 
 
+def check_mem_report(compiler, src, binary, label):
+    result = subprocess.run([str(compiler), "--mem-report"], input=src, capture_output=True, timeout=60)
+    if result.returncode or result.stdout != binary:
+        raise SystemExit(f"{label}: --mem-report changed the executable or failed")
+    lines = result.stderr.decode().splitlines()
+    if not lines or "total_ram=Unknown" not in lines[0]:
+        raise SystemExit(f"{label}: missing single-stack report")
+    roots = [row for row in lines if row.startswith("root ")]
+    if not roots:
+        raise SystemExit(f"{label}: no executable roots")
+    if label == "cont":
+        fibers = [dict(pair.split("=", 1) for pair in line.split()[1:]) for line in lines if line.startswith("fiber ")]
+        sized = [row for row in fibers if row["status"] == "Fits"]
+        unknown = [row for row in fibers if row["status"] == "Unknown"]
+        if len(sized) < 2 or not unknown:
+            raise SystemExit(f"{label}: expected both bounded and unknown continuations")
+        for row in sized:
+            size, need = int(row["reserved"]), int(row["stack_bytes"])
+            if size % 16 or not need + 31 <= size < 65536:
+                raise SystemExit(f"{label}: invalid fiber stack {row}")
+        if any(row.get("reserved") != "65536" or not row.get("reason") for row in unknown):
+            raise SystemExit(f"{label}: unknown fiber must retain the original stack")
+    else:
+        if not any("status=Unknown reason=" in row for row in roots):
+            raise SystemExit(f"{label}: unexpected whole-entry proof")
+        if label.startswith("tetris") and not any("reason=extern-no-contract" in row for row in lines):
+            raise SystemExit(f"{label}: missing external call diagnostics")
+    bounded = sum("status=Bounded" in line for line in lines)
+    print(f"{label}: --mem-report PASS ({bounded} bounded functions, stdout identical)", flush=True)
+
+
 t_start = time.time()
 zig = zig_cmd()
 ensure_fms2zig(zig)
@@ -153,9 +184,10 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
     k1a_src = scratch_dir / "compiler.fms"
     k1a_zig = scratch_dir / "k1a.zig"
     k1a_bin = scratch_dir / "k1a"
-    compiler_text = "\n".join(read_part(f) for f in [*x64_lib, *hm_all, x64 / "k1a_driver.fms"])
-    compiler_bytes = compiler_text.encode()
-    k1a_src.write_bytes(compiler_bytes)
+    common = "\n".join(read_part(f) for f in [*x64_lib, *hm_all, x64 / "k1a_driver.fms", x64 / "mem_report.fms"])
+    # The frozen stage-0 bridge calls a zero-argument entry. Native ELF receives argc/argv.
+    k1a_src.write_text(common + "\n" + read_part(x64 / "bootstrap_main.fms"))
+    compiler_bytes = (common + "\n" + read_part(x64 / "k1_main.fms")).encode()
 
     subprocess.run([str(fms2zig_bin), "build", str(k1a_src), "-o", str(k1a_zig)], check=True)
     subprocess.run([*zig, "build-exe", *opt_flags, str(k1a_zig), f"-femit-bin={k1a_bin}"], check=True)
@@ -175,6 +207,8 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
         raise SystemExit(f"K1 fixed-point mismatch: sha256(K1b)={sha_k1b} != sha256(K1c)={sha_k1c}")
     print(f"K1 fixed-point: K1a -> K1b == K1c PASS (bytes={sz_b}, sha256={sha_k1b})", flush=True)
 
+    check_mem_report(k1b_bin, compiler_bytes, bytes_b, "K1b")
+
     # 2. Compile & run ALL 15 test packages directly via native K1b (zero Zig calls!)
     total_tests = 0
     for name, paths in cases.items():
@@ -190,6 +224,9 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
             raise SystemExit(f"{name}: native K1b run failed ({dots}/{count}, exit={run_res.returncode})")
         total_tests += dots
         print(f"{name}: {dots}/{count} PASS via K1b ({sz} B)", flush=True)
+
+        if name == "cont":
+            check_mem_report(k1b_bin, text.encode(), elf_bytes, name)
 
         # Extra cross-check: K1a and K1b produce byte-for-byte identical blake3 ELF64
         if name == "blake3":
@@ -386,6 +423,7 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
     smoke = subprocess.run([str(tetris_linux_bin)], env=env_no_disp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
     if smoke.returncode != 0:
         raise SystemExit(f"tetris-linux headless run failed: rc={smoke.returncode}")
+    check_mem_report(k1b_bin, tetris_linux_src, tetris_linux_bin.read_bytes(), "tetris-linux")
     print(f"tetris-linux (via K1b): PASS ({sz_tl} B, ELF64 dyn libxcb.so.1 + libvulkan.so.1, headless rc=0)", flush=True)
 
     # 8b. tetris-windows.exe (native Windows x64 PE32+ GUI: kernel32.dll + user32.dll + vulkan-1.dll)
@@ -404,6 +442,9 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
     for imp in (b"kernel32.dll", b"user32.dll", b"vulkan-1.dll", b"CreateWindowExA", b"vkCreateWin32SurfaceKHR", b"vkCreateInstance"):
         if imp not in tw_bytes:
             raise SystemExit(f"tetris-windows.exe missing PE import {imp.decode()}")
+    check_mem_report(k1b_bin, tetris_win_src, tw_bytes, "tetris-windows")
     print(f"tetris-windows.exe (via K1b): PASS ({sz_tw} B, PE32+ GUI kernel32.dll + user32.dll + vulkan-1.dll)", flush=True)
 
+    if output := os.environ.get("K1B_OUT"):
+        shutil.copy(k1b_bin, output)
     print(f"\nALL PASS via native K1b: {len(cases)}/{len(cases)} packages, {total_tests} tests, K1b==K1c fixed-point ({time.time() - t_start:.2f}s)", flush=True)
