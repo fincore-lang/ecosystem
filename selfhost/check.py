@@ -33,7 +33,8 @@ hm = mir / "highmir"
 hm_core = [hm / f for f in ("types.fms", "int.fms", "graph.fms", "aggregate.fms", "float.fms", "eval.fms")]
 hm_all = [*hm_core, *(hm / f for f in ("effect.fms", "text.fms", "parse.fms", "validate.fms", "layout.fms", "lower.fms"))]
 x64_lib = [*ir_lib, *frame_lib, *(opt / f for f in ("types.fms", "egraph.fms", "opt.fms")),
-           *(x64 / f for f in ("types.fms", "minst.fms", "elf.fms", "lower.fms"))]
+           *(x64 / f for f in ("types.fms", "minst.fms", "elf.fms", "lower.fms")),
+           root / "fcodegen/fmt/pe64.fms"]
 hello_fms = root / "fmir/examples/hello.fms"
 
 cases = {
@@ -67,6 +68,8 @@ cases = {
                *(hm / f for f in ("effect.fms", "text.fms", "parse.fms", "validate.fms")),
                *(mir / "verify" / f for f in ("verify.fms", "verify_test.fms"))],
     "dyn": [mir / "std/linux/syscall.fms", x64 / "dyn_test.fms"],
+    "spirv": [*ir_lib, *hm_all, root / "fcodegen/spirv/spirv.fms", root / "fcodegen/spirv/spirv_test.fms"],
+    "pe": [*x64_lib, *hm_all, x64 / "pe_test.fms"],
 }
 
 
@@ -122,7 +125,7 @@ def read_part(item):
 
 def compile_k1(compiler_bin, src_bytes, out_path, timeout=30):
     res = subprocess.run([str(compiler_bin)], input=src_bytes, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
-    if res.returncode != 0 or len(res.stdout) < 4096:
+    if res.returncode != 0 or len(res.stdout) < 512:
         return res.returncode, len(res.stdout), b""
     out_path.write_bytes(res.stdout)
     os.chmod(out_path, 0o755)
@@ -271,5 +274,73 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
         if rn.returncode == 0:
             raise SystemExit(f"K1b negative test '{label}' unexpectedly succeeded")
     print(f"K1b static checks: rejected {len(k1b_neg)}/{len(k1b_neg)} invalid programs (one-shot, effects, builtin-3, refine, datalog, stream)", flush=True)
+
+    # 6. Validate SPIR-V 1.3 shaders with official Khronos spirv-val (if installed)
+    if shutil.which("spirv-val"):
+        spv_drv_src = "\n".join([
+            *(read_part(f) for f in [*ir_lib, *hm_all, root / "fcodegen/spirv/spirv.fms"]),
+            """
+(effect @linux.Syscall (op write {:params [[fd u8] [msg str]] :ret usize}))
+(func @spv.writeU32 {:params [[v u32]] :effects [Alloc State @linux.Syscall]}
+  (let b (slice u8) (new_slice 4 4))
+  (store (addr b [0]) (convert.wrap v))
+  (store (addr b [1]) (convert.wrap (shr v 8)))
+  (store (addr b [2]) (convert.wrap (shr v 16)))
+  (store (addr b [3]) (convert.wrap (shr v 24)))
+  (let _ usize (perform @linux.Syscall.write 1 (str_of b)))
+  (ret))
+(func @main {:ret u8 :effects [Alloc State @linux.Syscall]}
+  (let b1 (slice u8) (new_slice 8192 8192))
+  (let n1 usize (call @spirv.EmitQuadVert b1))
+  (call @spv.writeU32 (convert.wrap n1))
+  (let _ usize (perform @linux.Syscall.write 1 (str_of (slice b1 0 n1 n1))))
+  (let b2 (slice u8) (new_slice 8192 8192))
+  (let n2 usize (call @spirv.EmitQuadFrag b2))
+  (call @spv.writeU32 (convert.wrap n2))
+  (let _ usize (perform @linux.Syscall.write 1 (str_of (slice b2 0 n2 n2))))
+  (ret 0))
+""",
+        ])
+        spv_drv = scratch_dir / "spv_drv"
+        rc_sv, _, _ = compile_k1(k1b_bin, spv_drv_src.encode(), spv_drv, timeout=30)
+        if rc_sv != 0:
+            raise SystemExit(f"spv_drv compile failed: rc={rc_sv}")
+        spv_out = subprocess.run([str(spv_drv)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+        if spv_out.returncode != 0:
+            raise SystemExit(f"spv_drv run failed: rc={spv_out.returncode}")
+        sblob = spv_out.stdout
+        spos = 0
+        for sname in ("quad.vert.spv", "quad.frag.spv"):
+            slen = struct.unpack_from("<I", sblob, spos)[0]
+            spos += 4
+            spath = scratch_dir / sname
+            spath.write_bytes(sblob[spos : spos + slen])
+            spos += slen
+            vr = subprocess.run(["spirv-val", "--target-env", "vulkan1.1", str(spath)],
+                                text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
+            if vr.returncode != 0:
+                raise SystemExit(f"spirv-val failed on {sname}: {vr.stdout}")
+        print("spirv-val (vulkan1.1): quad.vert.spv & quad.frag.spv PASS", flush=True)
+
+    # 7. Cross-compile Windows PE32+ hello_win.exe directly via native K1b!
+    win_hello_src = (
+        "; target: windows-x64\n"
+        "(extern @win.GetStdHandle {:lib \"kernel32.dll\" :sym \"GetStdHandle\" :params [[n u32]] :ret u64 :effects [Unsafe]})\n"
+        "(extern @win.WriteFile {:lib \"kernel32.dll\" :sym \"WriteFile\" :params [[h u64] [buf (ptr u8)] [n u32] [written (ptr u32)] [ov u64]] :ret i32 :effects [State Unsafe]})\n"
+        "(func @main {:ret u8 :effects [Alloc State Unsafe]}\n"
+        "  (let h u64 (call @win.GetStdHandle 4294967285))\n"
+        "  (let w (ptr u32) (new))\n"
+        "  (let _ i32 (call @win.WriteFile h (cstr \"Hello, Windows!\\n\") 16 w 0))\n"
+        "  (ret 0))\n"
+    ).encode()
+    win_exe = scratch_dir / "hello_win.exe"
+    rc_w, sz_w, _ = compile_k1(k1b_bin, win_hello_src, win_exe, timeout=15)
+    if rc_w != 0:
+        raise SystemExit(f"K1b hello_win.exe compile failed: rc={rc_w}, bytes={sz_w}")
+    if shutil.which("file"):
+        finfo = subprocess.run(["file", str(win_exe)], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
+        if "PE32+ executable" not in finfo.stdout or "x86-64" not in finfo.stdout:
+            raise SystemExit(f"hello_win.exe invalid PE32+: {finfo.stdout}")
+        print(f"hello_win.exe (via K1b): PASS ({sz_w} B, {finfo.stdout.split(':', 1)[1].strip()})", flush=True)
 
     print(f"\nALL PASS via native K1b: {len(cases)}/{len(cases)} packages, {total_tests} tests, K1b==K1c fixed-point ({time.time() - t_start:.2f}s)", flush=True)
