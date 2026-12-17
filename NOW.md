@@ -6,13 +6,17 @@
 
 ## Целта
 
-**Постигнато (17.12.2026):**
-- **K1 неподвижна точка:** `K1a → K1b == K1c` (`662,302 B`, байт по байт идентични, 0 `.fc` файла във `fmir`/`fcodegen`/`fsolve`, зелен GitHub CI).
-- **Стълбове #1–#3 на `.fms` (100% в self-hosted `K1b`, 0 реда Zig):** данни + статични `refine` проверки, структуриран ANF с 3 машинни ефекта (`State`, `Alloc`, `Unsafe`), one-shot алгебрични ефекти (`effect`/`perform`/`handle`/`resume` — tail-resumptive + abort, `hello.fms` и `effects_test.fms` 7/7 PASS нативно през `K1b`).
+**Постигнато (17.12.2026) — всички 5 ортогонални стълба на `.fms` работят нативно в self-hosted `K1b` (0 реда Zig след K1, 0 `.fc` файла в `fmir`/`fcodegen`/`fsolve`):**
+- **K1 неподвижна точка:** `K1a → K1b == K1c` (`782,255 B`, байт по байт идентични, зелен GitHub CI).
+- **Стълбове #1–#3:** `type`/`const`/`refine` (статична проверка), `func` (3 машинни ефекта `State`/`Alloc`/`Unsafe`), one-shot алгебрични ефекти (`effect`/`perform`/`handle`/`resume` — tail-resumptive + abort).
+- **Стълб #4 (`datalog` с Flix решетки):** `:min`, `:max`, `:or`, Bellman-Ford стратификация, `:budget {:max-tuples N}`, 4/4 нативни теста през `K1b`.
+- **Стълб #5 (`stream` — DBSP Z-Sets + Lustre):** `:window-ms` с автоматични `-1` изтривания, `push`/`retract`/`step`/`delta`, 3/3 нативни теста през `K1b` (вкл. реалния `fraud.dl`).
 
-**Текуща цел — Стълб #4 (5-стълбова архитектура в [HMIR_SEXPR.md](proposals/HMIR_SEXPR.md#27-петте-ортогонални-стълба-на-fms-финална-архитектура-17122026)):**
-1. **`datalog` с монотонни решетки (тип Flix)** директно в self-hosted `K1b` (100% на `.fms`, `fms2zig` замразен): парсване, стратификация/валидация и lowering на `(datalog ...)` с `:min` / `:max` / `:or` решетки и `:budget {:max-tuples N}` до нативен x64 ELF64 (най-къс път + memory-tier/escape анализ `Stack ⊑ Region ⊑ Pool ⊑ Heap`), със запазена неподвижна точка `K1b == K1c`.
-2. **След Стълб #4:** Стълб #5 (`stream` — DBSP Z-Sets + Lustre dataflow), суспендиращи one-shot continuations (`cont.*`) и `fstore`.
+**Следващи цели (избор):**
+1. **`fstore`** — content-addressed хранилище (`spec_id` / `body_id` / `proof_id` с `blake3`) + заявки върху `.fms` графа.
+2. **Суспендиращи one-shot continuations (`cont.start` / `cont.yield` / `cont.resume`)** в self-hosted `K1b` + I/O хендлъри (`epoll` / `io_uring`).
+3. **Прехвърляне на всички тестове в `check.py` директно към `K1b`** (пълно отпадане на `fms2zig` от тестовия цикъл, остава само за еднократно `K1a`).
+4. **Самоприлагане на Стълб #4 (`datalog` с решетки) вътре в самия `fmir`/`fverify`** (реални интервали за `refine` и memory tiers `Stack ⊑ Region ⊑ Pool ⊑ Heap`).
 
 ## Готово е, когато
 

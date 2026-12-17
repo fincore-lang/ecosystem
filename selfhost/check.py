@@ -327,3 +327,30 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
     if bad_dl_res.returncode == 0:
         raise SystemExit("K1b negative test 'unstratifiable datalog negation' unexpectedly succeeded")
     print("K1b datalog stratification check: rejected negative cycle through (not ...)", flush=True)
+
+    # 5) Pillar #5: DBSP Z-Set Streams (:window-ms, auto -1 retractions, delta +1/0/-1) via K1b!
+    st_src = (mir / "stream/stream_test.fms").read_bytes()
+    st_k1b_res = subprocess.run([str(k1b_bin)], input=st_src, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+    if st_k1b_res.returncode != 0 or len(st_k1b_res.stdout) < 4096:
+        raise SystemExit(f"K1b stream_test compile failed: rc={st_k1b_res.returncode}, bytes={len(st_k1b_res.stdout)}")
+    st_k1b_bin = Path(scratch) / "stream_from_k1b"
+    st_k1b_bin.write_bytes(st_k1b_res.stdout)
+    os.chmod(st_k1b_bin, 0o755)
+    st_k1b_run = subprocess.run([str(st_k1b_bin)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+    if st_k1b_run.returncode != 0 or st_k1b_run.stdout != b"." * 3:
+        raise SystemExit(f"stream_from_k1b failed: rc={st_k1b_run.returncode}, dots={len(st_k1b_run.stdout)}")
+    print(f"native_stream (via K1b): native Linux x64 ELF64 PASS (3/3, bytes={len(st_k1b_res.stdout)})", flush=True)
+
+    # Negative test: unstratifiable (stream ...) cycle through (not ...) must be statically rejected by K1b!
+    bad_st = (
+        b"(stream @bad.stream_cycle\n"
+        b"  {:inputs  [(rel ev [x u64] {:window-ms 1000})]\n"
+        b"   :outputs [(rel p [x u64])]\n"
+        b"   :budget  {:max-tuples 64}}\n"
+        b"  (rule (p x) (ev x) (not (p x))))\n"
+        b"(func @main {:ret u8} (ret 0))\n"
+    )
+    bad_st_res = subprocess.run([str(k1b_bin)], input=bad_st, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+    if bad_st_res.returncode == 0:
+        raise SystemExit("K1b negative test 'unstratifiable stream negation' unexpectedly succeeded")
+    print("K1b stream stratification check: rejected negative cycle through (not ...)", flush=True)
