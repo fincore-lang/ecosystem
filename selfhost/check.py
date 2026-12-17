@@ -70,6 +70,7 @@ cases = {
     "dyn": [mir / "std/linux/syscall.fms", x64 / "dyn_test.fms"],
     "spirv": [*ir_lib, *hm_all, root / "fcodegen/spirv/spirv.fms", root / "fcodegen/spirv/spirv_test.fms"],
     "pe": [*x64_lib, *hm_all, x64 / "pe_test.fms"],
+    "tetris": [root / "tetris/fms" / f for f in ("effects.fms", "game.fms", "font.fms", "render.fms", "app.fms", "tetris_test.fms")],
 }
 
 
