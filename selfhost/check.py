@@ -42,7 +42,8 @@ cases["highmir2"] = [*ir_lib, ("notest", mir / "softfloat/softfloat.fms"),
                      *(ev / f for f in ("types.fms", "memory.fms", "fiber.fms", "run.fms")),
                      *hm_core,
                      *(hm / f for f in ("effect.fms", "text.fms", "parse.fms", "validate.fms", "layout.fms", "lower.fms", "c_lower_test.fms"))]
-x64_lib = [*ir_lib, *frame_lib, *(x64 / f for f in ("types.fms", "minst.fms", "elf.fms", "lower.fms"))]
+x64_lib = [*ir_lib, *frame_lib, *(opt / f for f in ("types.fms", "egraph.fms", "opt.fms")),
+           *(x64 / f for f in ("types.fms", "minst.fms", "elf.fms", "lower.fms"))]
 hm_all = [*hm_core, *(hm / f for f in ("effect.fms", "text.fms", "parse.fms", "validate.fms", "layout.fms", "lower.fms"))]
 cases["x64_e2e"] = [*x64_lib, *hm_all, x64 / "x64_e2e_test.fms"]
 cases["effects"] = [mir / "effects/effects_test.fms", root / "fmir/examples/hello.fms"]
@@ -188,3 +189,22 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
         if eres.returncode != want_rc or eres.stdout != want_out:
             raise SystemExit(f"{ename} failed: got rc={eres.returncode} (want {want_rc}), out={eres.stdout!r} (want {want_out!r})")
         print(f"{ename}: native Linux x64 ELF64 PASS (exit={eres.returncode}, bytes={elen})", flush=True)
+
+    # K1a self-hosted compiler: compile blake3.fms natively to Linux x64 ELF64 and run all 31 tests!
+    k1a_src = Path(scratch) / "k1a_driver.fms"
+    k1a_zig = Path(scratch) / "k1a_driver.zig"
+    k1a_bin = Path(scratch) / "k1a_driver"
+    k1a_src.write_text("\n".join(read_part(f) for f in [*x64_lib, *hm_all, x64 / "k1a_driver.fms"]))
+    subprocess.run([str(fms2zig_bin), "build", str(k1a_src), "-o", str(k1a_zig)], check=True)
+    subprocess.run([*zig, "build-exe", *opt_flags, str(k1a_zig), f"-femit-bin={k1a_bin}"], check=True)
+    b3_in = (mir / "blake3/blake3.fms").read_bytes()
+    k1a_res = subprocess.run([str(k1a_bin)], input=b3_in, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+    if k1a_res.returncode != 0 or len(k1a_res.stdout) < 4096:
+        raise SystemExit(f"k1a blake3 compile failed: rc={k1a_res.returncode}, bytes={len(k1a_res.stdout)}")
+    b3_native = Path(scratch) / "blake3_native"
+    b3_native.write_bytes(k1a_res.stdout)
+    os.chmod(b3_native, 0o755)
+    b3_res = subprocess.run([str(b3_native)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+    if b3_res.returncode != 0 or b3_res.stdout != b"." * 31:
+        raise SystemExit(f"blake3_native failed: rc={b3_res.returncode}, dots={len(b3_res.stdout)}")
+    print(f"native_blake3: native Linux x64 ELF64 PASS (31/31, bytes={len(k1a_res.stdout)})", flush=True)
