@@ -17,7 +17,7 @@
 
 ## Разлики между публикувана версия, код и отчет
 
-- [finc.mod на ZeroGo](https://github.com/fincore-lang/zerogo/blob/d0dd042/finc.mod) и [манифестът на finc](https://github.com/fincore-lang/fincore/blob/5c9e3cd/compiler/finc.mod) искат fmir 0.3.14, fsolve 0.2.3, fverify 0.3.16 и fcodegen 0.7.35. В [main.fc](https://github.com/fincore-lang/fmir/blob/0deaa10/main.fc) низът за версията на CLI е константа. За повторение на резултат записвайте и ревизията.
+- [finc.mod на ZeroGo](https://github.com/fincore-lang/zerogo/blob/7c3e535/finc.mod) и [манифестът на finc](https://github.com/fincore-lang/fincore/blob/c3e06f7/compiler/finc.mod) искат fmir 0.3.28, fsolve 0.2.6, fverify 0.3.29 и fcodegen 0.7.46. В [main.fc](https://github.com/fincore-lang/fmir/blob/0deaa10/main.fc) низът за версията на CLI е константа. За повторение на резултат записвайте и ревизията.
 - В [ir/module.fc](https://github.com/fincore-lang/fmir/blob/e7b2d499bccfafb17394376d9bf6af56d5ca1117/ir/module.fc) MaxAllocs е 1024. Стойността 512 в по-ранните измервания описва предишен вход. По-високият таван не решава пълнотата на анализа.
 - В [mir/hash.fc](https://github.com/fincore-lang/fincore/blob/59c2f40e801d34a51a8a752094d49c77cafebe33/compiler/mir/hash.fc) MaxHashFuncs също е 1024. Това е отделен лимит за функции. Нужен е отрицателен тест за промяна извън събрания граф.
 - Linux RISC-V се разпознава от CLI на ZeroGo. Поддръжката на всички системни операции, пътят Go → baremetal → RV64VM и изпълнението на ESP32 са отделни проверки. Нито една от тях не е удостоверена от горните резултати.
