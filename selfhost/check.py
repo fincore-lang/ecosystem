@@ -62,6 +62,7 @@ cases = {
     "store": [*ir_lib, ("notest", mir / "blake3/blake3.fms"), *hm_core,
               *(hm / f for f in ("effect.fms", "text.fms", "parse.fms", "validate.fms")),
               *(mir / "store" / f for f in ("identity.fms", "store.fms", "store_test.fms"))],
+    "cont": [mir / "cont/cont_test.fms"],
 }
 
 
