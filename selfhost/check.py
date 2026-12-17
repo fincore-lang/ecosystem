@@ -33,7 +33,7 @@ hm = mir / "highmir"
 hm_core = [hm / f for f in ("types.fms", "int.fms", "graph.fms", "aggregate.fms", "float.fms", "eval.fms")]
 hm_all = [*hm_core, *(hm / f for f in ("effect.fms", "text.fms", "parse.fms", "validate.fms", "layout.fms", "lower.fms"))]
 x64_lib = [*ir_lib, *frame_lib, *(opt / f for f in ("types.fms", "egraph.fms", "andersen.fms", "opt.fms")),
-           *(x64 / f for f in ("types.fms", "minst.fms", "elf.fms", "lower.fms")),
+           *(x64 / f for f in ("types.fms", "minst.fms", "elf.fms", "lower.fms", "regalloc.fms")),
            root / "fcodegen/fmt/pe64.fms"]
 hello_fms = root / "fmir/examples/hello.fms"
 
