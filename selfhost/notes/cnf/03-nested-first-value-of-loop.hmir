@@ -1,0 +1,10 @@
+type @t.P = struct(ok: bool, n: u32)
+
+func @t.f(%p: @t.P) -> u32 {
+  %zero: u32 = const 0
+  %r: u32 = loop (%i: u32 = %zero, %k: u32 = (field %p.n)) {
+    if (ule %k, %i) { break %i }
+    next (add.wrap %i, 1), %k
+  }
+  ret %r
+}

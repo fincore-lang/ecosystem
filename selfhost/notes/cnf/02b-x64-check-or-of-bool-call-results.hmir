@@ -1,0 +1,13 @@
+func @m.no(%k: u32) -> bool {
+  %r: bool = eq %k, 7
+  ret %r
+}
+
+func @test.m.F() -> u8 {
+  %one: u32 = const 1
+  %two: u32 = const 2
+  %a: bool = call @m.no(%one)
+  %b: bool = call @m.no(%two)
+  if (or %a, %b) { ret 1 }
+  ret 0
+}

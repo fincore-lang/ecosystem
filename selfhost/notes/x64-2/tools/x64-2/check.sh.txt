@@ -1,0 +1,41 @@
+#!/bin/bash
+# Concatenate the dependencies (committed versions) and this unit, then run the tests.
+#   check.sh          all tests
+#   check.sh --fmt    fmt check of the files of this unit
+#   check.sh --deps   refresh the dependency copies in deps/ from the other clones
+W=$(cd "$(dirname "$0")" && pwd)
+H=$(cd "$W/../.." && pwd)
+source $HOME/projects/fincore-verify-text-main/runs/env.sh >/dev/null 2>&1
+Z=$HOME/projects/fincore-verify-text-main/zerogo/bin/zerogo
+P=$HOME/projects
+D=$W/deps
+if [ "$1" = "--deps" ] || [ ! -f $D/ir.hmir ]; then
+  # ir and softfloat are not committed yet in their clones: take the working files.
+  (cd $P/fmir-hm-ir-main && echo "ir $(git rev-parse --short HEAD) + working files $(date +%H:%M)" > $D/VERSIONS &&
+    cat hm/ir/types.hmir hm/ir/typetable.hmir hm/ir/module.hmir hm/ir/pool.hmir; sed -n "1,/^}/p;/^func @ir.Module.InstArgs/,/^}/p" hm/ir/semwalk.hmir) > $D/ir.hmir
+  (cd $P/fmir-hm-hash-float-main && echo "softfloat working file $(date +%H:%M)" >> $D/VERSIONS &&
+    sed 's/@test\.softfloat\./@softfloat_test.T/' hm/softfloat/softfloat.hmir) > $D/softfloat.hmir
+  (cd $P/fcodegen-hm-opt-frame-main && echo "frame $(git rev-parse --short HEAD)" >> $D/VERSIONS &&
+    for f in types frame slots; do git show HEAD:hm/frame/$f.hmir; done) > $D/frame.hmir
+  (cd $P/fcodegen-hm-x64-0-main && echo "x64 types $(git rev-parse --short HEAD)" >> $D/VERSIONS &&
+    git show HEAD:hm/x64/types.hmir) > $D/x64types.hmir
+  cat $D/VERSIONS
+  [ "$1" = "--deps" ] && exit 0
+fi
+OUT=$W/all.hmir
+# waiting.hmir: stand-ins with the signatures of the x64#0 and x64#1 functions that this unit
+# calls, until those units arrive. They are not ports.
+cat $D/ir.hmir $D/softfloat.hmir $D/frame.hmir $D/x64types.hmir $D/waiting.hmir \
+  $(ls $H/x64/*.hmir | grep -v _test | sort) $(ls $H/x64/*_test.hmir 2>/dev/null | sort) > $OUT
+if [ "$1" = "--fmt" ]; then
+  $Z fmt $OUT > $W/fmt-all.hmir || exit 1
+  for f in $(ls $H/x64/*.hmir); do
+    python3 -I $W/fmtpart.py $W/fmt-all.hmir $f > $W/fmt-part.hmir
+    diff -q $W/fmt-part.hmir $f >/dev/null || { echo "NOT FIXED: $f"; diff $W/fmt-part.hmir $f | head -20; }
+  done
+  exit 0
+fi
+shift 0
+$Z test "$@" $OUT > $W/test.out 2>&1; rc=$?
+grep -v '^ *--- PASS' $W/test.out | head -60
+echo "PASS=$(grep -c -- '--- PASS' $W/test.out) FAIL=$(grep -c -- '--- FAIL' $W/test.out) TESTS=$(grep -c '^func @test\.' $OUT) rc=$rc"

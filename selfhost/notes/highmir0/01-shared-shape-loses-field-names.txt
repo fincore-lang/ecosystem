@@ -1,0 +1,42 @@
+# 01: a named type as a part loses its field names when another named type has its shape
+
+Smallest input (`p7.hmir`):
+
+```
+const @p.N: usize = 4
+type @p.Region = struct(Func: u32, First: u32, Last: u32, Up: u32)
+type @p.Value = struct(Type: u32, Func: u32, Local: u32, Def: u32)
+type @p.G = struct(Values: array(@p.N, @p.Value), Regions: array(@p.N, @p.Region))
+func @test.p.A() -> u8 effects [Alloc, State] {
+  %g: ptr(@p.G) = new
+  store (addr %g.Values[1].Def), 7
+  %v: u32 = load (addr %g.Values[1].Def)
+  if (eq %v, 7) { ret 0 }
+  ret 1
+}
+```
+
+Command: `zerogo test p7.hmir`
+
+Got: `zerogo: p7.hmir:7: a field name needs a named structure type with field names`
+
+Expected: `--- PASS: test.p.A`.
+
+The same happens for a field (`type @p.C = struct(Kind: u8, Text: @p.NameRange)` with a
+second named type of shape `struct(u32, u32)`, then `addr %c.Text.Len`). With only one
+named type of a shape it works. A part keeps only the shape; the name comes back through
+`Graph.ShapeOf`, and two names of one shape give `shapeTwice` (view.fc:44, memory.fc:86).
+`zerogo fmt` then prints the part as `struct(u32, u32, u32, u32)`.
+
+In highmir this hits most tables of the Graph: Pred, Expr and Spelling share
+`struct(u8, u32, u32)`; Value, Region, deferAt, loopState and promptState share
+`struct(u32, u32, u32, u32)`; NameRange, Rule, samePair, useAt and openedAt share
+`struct(u32, u32)`; loanOf, relation, far, frameSlot and loopBlocks share
+`struct(u32, u32, u32)`.
+
+Workaround (works, also after fmt):
+
+```
+%p: ptr(@p.Value) = addr %g.Values[1]
+store (addr %p.Def), 7
+```

@@ -1,0 +1,30 @@
+# highmir#1: state at the pause (2026-12-17)
+
+## Done and passing
+- `hm/_work/highmir1/check.sh`: concatenates ir (types + committed functions), unit #0 committed
+  files (copied from its HEAD into dep0/), types0_wip.hmir (FoundU32, FoundU64, FoundName, which
+  unit #0 has only in its working tree), my types_1_extra.hmir, stubs.hmir (made by mkstubs.sh
+  from sigs0.txt: signatures of unit #0 functions that are not committed), my files, tests.
+  `check.sh` runs `zerogo test` (validates and lowers every function); `check.sh --fmt` checks
+  the fixed point of each file. All functions are validated even without tests.
+- `hm/highmir/effect_1.hmir`: Graph.effectsOf, Graph.effectsIn (pass check and fmt).
+- `hm/_work/highmir1/show.sh Name...` prints FinCore originals from src/ (a0dd786).
+
+## Half done (work in progress, not passing yet)
+- `hm/highmir/text_1.hmir`: Printer.str, num, number, base, indent, length, field, effects,
+  ready, Numbering.function. Last check: parse error at all.hmir:3570 ("expected a value").
+  Not yet looked at. Calls not written yet: Printer.spelled, Graph.HasFieldNames,
+  Graph.FieldName (mine, view.fc).
+
+## Exact next step
+1. Run `hm/_work/highmir1/check.sh`, look at all.hmir:3570, fix text_1.hmir.
+2. Write view_1.hmir (HasFieldNames, afterStep, FieldName, FieldIndex, comments, spelled,
+   nodeComments, keepComments, constExpr, constAtom, constProduct) and InferEffects in effect_1.
+3. Then the rest of the list (unit_members_G_verify_depth.tsv, rows fmir/highmir#1), file by file.
+- Rules learned: `yield` needs a value, not a bare number; `if` as a value is
+  `%x: T = if c { yield %a } else { yield %b }`; text literal `%s: str = text "..."`;
+  empty slice `%s: slice(T) = zero`.
+
+## Waiting for
+- Unit #0 functions: every line of hm/_work/highmir1/sigs0.txt.
+- Unit #0 to commit FoundU32, FoundU64, FoundName in types.hmir.

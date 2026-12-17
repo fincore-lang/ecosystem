@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+# show.py FILE NAME... : print the FinCore source of the named functions (Recv.Name or Name).
+import re,sys
+src=open('$HOME/projects/fmir-hm-highmir2-main/highmir/'+sys.argv[1]).read().split('\n')
+for n in sys.argv[2:]:
+    if '.' in n:
+        r,m=n.split('.',1); pat=re.compile(r'^func \(\w+ (const )?\*?'+re.escape(r)+r'\) '+re.escape(m)+r'\(')
+    else: pat=re.compile(r'^func '+re.escape(n)+r'\(')
+    found=False
+    for i,l in enumerate(src):
+        if pat.match(l):
+            found=True
+            j=i
+            while i>0 and src[i-1].startswith('//'): i-=1
+            k=j
+            if not l.rstrip().endswith('}') or l.rstrip().endswith('{'):
+                while not src[k].startswith('}'): k+=1
+            print('// '+sys.argv[1]+':'+str(j+1)); print('\n'.join(src[i:k+1])); print()
+    if not found: print('// NOT FOUND '+n)

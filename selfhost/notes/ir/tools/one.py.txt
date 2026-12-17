@@ -1,0 +1,14 @@
+# Write a copy of a .hmir file that keeps only the test functions named on the command line.
+import sys, re
+src, out, keep = sys.argv[1], sys.argv[2], sys.argv[3:]
+text = re.sub(r'(?m)^//[^\n]*\n', '', open(src).read())
+parts = re.split(r'(?m)^(?=(?://[^\n]*\n)*func @test\.)', text)
+res = [parts[0]]
+for p in parts[1:]:
+    m = re.search(r'func @test\.([\w.]+)\(', p)
+    body_end = p.find('\n}\n') + 3
+    if m and m.group(1) in keep:
+        res.append(p)
+    else:
+        res.append(p[body_end:])
+open(out, 'w').write(''.join(res))

@@ -1,0 +1,22 @@
+# Split High-MIR text into top-level items: an item starts at "const @", "type @" or
+# "func @"; the comment lines just above it belong to it.
+import re
+def items(path):
+    out, pend, cur, depth = [], [], None, 0
+    for line in open(path):
+        if depth == 0:
+            m = re.match(r'(const|type|func) (@[\w.]+)', line)
+            if m:
+                cur = [(m.group(1), m.group(2)), pend + [line]]
+                pend = []
+                out.append(cur)
+                depth = line.count('{') - line.count('}') if m.group(1) == 'func' else 0
+                continue
+            if line.strip() == '':
+                pend = []
+                continue
+            pend.append(line)
+            continue
+        cur[1].append(line)
+        depth += line.count('{') - line.count('}')
+    return out

@@ -1,0 +1,117 @@
+diff --git a/Makefile b/Makefile
+index 9b30137..e991a0f 100644
+--- a/Makefile
++++ b/Makefile
+@@ -20,7 +20,6 @@ test:
+ 	$(FINC) test -v ./memplan
+ 	$(FINC) test -v ./tval
+ 	$(FINC) test -v ./profile
+-	$(FINC) test -v ./baremetal
+ 	$(FINC) test -v ./chain
+ 
+ clean:
+diff --git a/backend/wgsl/wgsl_test.fc b/backend/wgsl/wgsl_test.fc
+index 806a60e..c0e18bc 100644
+--- a/backend/wgsl/wgsl_test.fc
++++ b/backend/wgsl/wgsl_test.fc
+@@ -3,13 +3,10 @@ package wgsl_test with Globals
+ import (
+ 	"std/testing"
+ 	"github.com/fincore-lang/fmir/ir"
+-	"github.com/fincore-lang/fverify/verify"
+ 	"github.com/fincore-lang/fcodegen/backend/wgsl"
+ )
+ 
+ var m ir.Module
+-var andSt verify.AndersenState
+-var vrSt verify.VRangeState
+ var wst wgsl.State
+ 
+ func TestProofGatedWGSLComputeShaderEmission(t *testing.T) {
+@@ -35,7 +32,6 @@ func TestProofGatedWGSLComputeShaderEmission(t *testing.T) {
+ 	m.Emit(b2, ir.Inst{Op: ir.OpDealloc, A: lp, B: aid})
+ 	m.EmitRet(b2, m.FuncParamVal(k2, 0))
+ 
+-	verify.RunAll(&m, &andSt, &vrSt)
+ 	if !wgsl.CompileModule(&m, &wst) {
+ 		t.Error("expected WGSL compilation to succeed for GPU-safe kernel")
+ 	}
+diff --git a/backend/x64/x64_test.fc b/backend/x64/x64_test.fc
+index 639ed65..ab3793f 100644
+--- a/backend/x64/x64_test.fc
++++ b/backend/x64/x64_test.fc
+@@ -6,7 +6,6 @@ import (
+ 	"github.com/fincore-lang/fmir/eval"
+ 	"github.com/fincore-lang/fsolve/sat"
+ 	"github.com/fincore-lang/fsolve/bv"
+-	"github.com/fincore-lang/fverify/verify"
+ 	"github.com/fincore-lang/fcodegen/opt"
+ 	"github.com/fincore-lang/fcodegen/backend/x64"
+ )
+@@ -17,8 +16,6 @@ var bmcCtx bv.BMCCtx
+ 
+ var m ir.Module
+ var vm eval.VM
+-var andSt verify.AndersenState
+-var vrSt verify.VRangeState
+ var optSt opt.OptState
+ var xSt x64.State
+ var lc x64.LowerCtx
+@@ -120,7 +117,6 @@ func TestAtomicEncodings(t *testing.T) {
+ 
+ func TestCompileFMIRToELF64AndWindowsPE32Plus(t *testing.T) {
+ 	buildSumModule()
+-	verify.RunAll(&m, &andSt, &vrSt)
+ 	opt.OptimizeModule(&m, &optSt)
+ 
+ 	// Oracle 1: EvalVM must return 55
+diff --git a/main.fc b/main.fc
+index d501bbd..2fcaba5 100644
+--- a/main.fc
++++ b/main.fc
+@@ -12,7 +12,6 @@ package main with Stdio, FS, Env
+ import (
+ 	"github.com/fincore-lang/fmir/ir"
+ 	"github.com/fincore-lang/fmir/eval"
+-	"github.com/fincore-lang/fverify/verify"
+ 	"github.com/fincore-lang/fcodegen/chain"
+ 	"github.com/fincore-lang/fcodegen/opt"
+ 	"github.com/fincore-lang/fmir/highmir"
+@@ -287,10 +286,7 @@ func main() error with Stdio, FS, Env {
+ 		buildDemoModule(mod)
+ 		if !ir.ValidateModule(mod).OK { return ErrIO }
+ 		region passReg {
+-			andSt := passReg.Alloc[verify.AndersenState]()
+-			vrSt := passReg.Alloc[verify.VRangeState]()
+ 			optSt := passReg.Alloc[opt.OptState]()
+-			verify.RunAll(mod, andSt, vrSt)
+ 			opt.OptimizeModule(mod, optSt)
+ 		}
+ 
+diff --git a/opt/opt_test.fc b/opt/opt_test.fc
+index cc36b2b..3a56b3b 100644
+--- a/opt/opt_test.fc
++++ b/opt/opt_test.fc
+@@ -4,14 +4,11 @@ import (
+ 	"std/testing"
+ 	"github.com/fincore-lang/fmir/ir"
+ 	"github.com/fincore-lang/fmir/eval"
+-	"github.com/fincore-lang/fverify/verify"
+ 	"github.com/fincore-lang/fcodegen/opt"
+ )
+ 
+ var m ir.Module
+ var vm eval.VM
+-var andSt verify.AndersenState
+-var vrSt verify.VRangeState
+ var optSt opt.OptState
+ 
+ func TestTripleOracleOptimizationPreservesSemantics(t *testing.T) {
+@@ -55,7 +52,6 @@ func TestTripleOracleOptimizationPreservesSemantics(t *testing.T) {
+ 	}
+ 
+ 	// Verify + Optimize
+-	verify.RunAll(&m, &andSt, &vrSt)
+ 	opt.OptimizeModule(&m, &optSt)
+ 
+ 	if m.DischargedAsserts != 1 {

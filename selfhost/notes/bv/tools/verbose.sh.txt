@@ -1,0 +1,19 @@
+#!/bin/bash
+# verbose.sh FILE.hmir: build FILE with a main that calls every test, through
+# `zerogo build --high-mir -v`, to see the check report and the places of allocations.
+set -u
+. $HOME/projects/fincore-verify-text-main/runs/env.sh
+in=$1
+out=${in%.hmir}.main.hmir
+cp "$in" "$out"
+{
+  echo
+  echo "func @main() {"
+  grep -o '^func @test\.[A-Za-z0-9_.]*() -> u8' "$in" | sed 's/^func @\(.*\)() -> u8/\1/' | nl -v0 | while read n t; do
+    echo "  %r$n: u8 = call @$t()"
+  done
+  echo "  ret"
+  echo "}"
+} >> "$out"
+$R/zerogo/bin/zerogo build --high-mir -v -o "${in%.hmir}.bin" "$out"
+echo "EXIT=$?"

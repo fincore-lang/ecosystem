@@ -1,0 +1,11 @@
+# 02 A constant cannot have a refined type
+
+Inputs: `02-refined-const.hmir`, `02b-refined-named-const.hmir`.
+
+    %r: {u32 | ult(self, 32)} = const 16        -> "an integer constant is a number, a bool constant is true or false"
+    %r: {u32 | ult(self, 32)} = const @t.K      -> "highmir: @test.t.A: %0 = const: constant does not fit in its type"
+
+Expected: both are accepted (16 < 32), or one clear message that a constant has a plain type.
+
+Workaround: `%k: u32 = const 16` then `%r: {u32 | ...} = refine %k`. In blake3 this costs
+16 extra lines in @blake3.round.

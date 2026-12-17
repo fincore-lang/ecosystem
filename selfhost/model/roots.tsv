@@ -1,0 +1,84 @@
+#goal	func	why (hand-written from zerogo/main.fc:1602-1769, fcodegen/chain/chain.fc:213-467, fincore/compiler/main.fc:384-480)
+# ---- K1 goal sets (target linux-amd64 only; Go front end and other targets are cut in model.py)
+# G_compile: read .hmir -> plan memory -> lower -> optimize -> bind primitives -> x64 code -> ELF.
+# The memory plan is on this path because LowerPlanned needs a plan and no heap is allowed.
+G_compile	fmir/highmir::Parse	text -> graph (main.fc:1631)
+G_compile	fmir/highmir::Parser.Message	parse error text
+G_compile	fmir/highmir::Graph.InferEffects	main.fc:1635
+G_compile	fmir/highmir::Validate	main.fc:1636
+G_compile	fmir/highmir::Check.Message	validate error text
+G_compile	fmir/highmir::Graph.FindFunc	main.fc:1641
+G_compile	fcodegen/memplan::ForProgram	memory plan, main.fc:1679 (LowerPlanned needs places.Plan)
+G_compile	fcodegen/chain::LayoutOf	main.fc:1679
+G_compile	fcodegen/chain::build	LowerPlanned + main(), chain.fc:213
+G_compile	fcodegen/opt::OptimizeSteps	chain.fc:437 (same bytes as K0)
+G_compile	fcodegen/chain::profileOf	chain.fc:378
+G_compile	fcodegen/profile::Bind	target primitives, chain.fc:344
+G_compile	fcodegen/backend/x64::CompileModule	chain.fc:345
+G_compile	fcodegen/backend/x64::LinkELF64	chain.fc:347
+G_compile	zerogo::funcLine	error line of a validate message
+# G_compile_noopt: G_compile without the optimizer (K1 output differs from K0, fixed point still possible)
+G_compile_noopt	fmir/highmir::Parse
+G_compile_noopt	fmir/highmir::Parser.Message
+G_compile_noopt	fmir/highmir::Graph.InferEffects
+G_compile_noopt	fmir/highmir::Validate
+G_compile_noopt	fmir/highmir::Check.Message
+G_compile_noopt	fmir/highmir::Graph.FindFunc
+G_compile_noopt	fcodegen/memplan::ForProgram
+G_compile_noopt	fcodegen/chain::LayoutOf
+G_compile_noopt	fcodegen/chain::build
+G_compile_noopt	fcodegen/chain::profileOf
+G_compile_noopt	fcodegen/profile::Bind
+G_compile_noopt	fcodegen/backend/x64::CompileModule
+G_compile_noopt	fcodegen/backend/x64::LinkELF64
+G_compile_noopt	zerogo::funcLine
+# G_compile_noplan: hypothetical stage-0 without the memory planner (LowerPlanned with an empty plan,
+# objects without a place go to a heap). Conflicts with the no-heap rule; computed only to size the planner.
+G_compile_noplan	fmir/highmir::Parse	
+G_compile_noplan	fmir/highmir::Parser.Message	
+G_compile_noplan	fmir/highmir::Graph.InferEffects	
+G_compile_noplan	fmir/highmir::Validate	
+G_compile_noplan	fmir/highmir::Check.Message	
+G_compile_noplan	fmir/highmir::Graph.FindFunc	
+G_compile_noplan	fcodegen/chain::LayoutOf	
+G_compile_noplan	fcodegen/chain::build	
+G_compile_noplan	fcodegen/opt::OptimizeSteps	
+G_compile_noplan	fcodegen/chain::profileOf	
+G_compile_noplan	fcodegen/profile::Bind	
+G_compile_noplan	fcodegen/backend/x64::CompileModule	
+G_compile_noplan	fcodegen/backend/x64::LinkELF64	
+G_compile_noplan	zerogo::funcLine	
+# G_verify: everything `zerogo build --high-mir x.hmir` runs today (all checks, proofs, reports)
+G_verify	zerogo::Compiler.runHighBuild	whole command, with the Go branches cut
+# G_tools: G_verify + test, fmt, xref
+G_tools	zerogo::Compiler.runHighBuild
+G_tools	zerogo::testMain	zerogo test (hmirtest.fc)
+G_tools	zerogo::formatHigh	zerogo fmt
+G_tools	zerogo::writeHighText	ZEROGO_HMIR round trip
+G_tools	zerogo::crossRef	zerogo xref
+# ---- FinCore world that must keep working until the fixed point (no target or Go cuts)
+K0_full	zerogo::main	the K0 binary as it is today
+K0_hm_strict	zerogo::Compiler.runHighBuild	High-MIR commands, bodies unchanged
+K0_hm_strict	zerogo::testMain
+K0_hm_strict	zerogo::formatHigh
+K0_hm_strict	zerogo::writeHighText
+K0_hm_strict	zerogo::crossRef
+K0_hm_trim	zerogo::Compiler.runHighBuild	High-MIR commands, Go branches of runHighBuild deleted
+K0_hm_trim	zerogo::testMain
+K0_hm_trim	zerogo::formatHigh
+K0_hm_trim	zerogo::writeHighText
+K0_hm_trim	zerogo::crossRef
+K0_hm_trim_x64	zerogo::Compiler.runHighBuild	as K0_hm_trim, and only target linux-amd64 in chain/memplan/tval
+K0_hm_trim_x64	zerogo::testMain
+K0_hm_trim_x64	zerogo::formatHigh
+K0_hm_trim_x64	zerogo::writeHighText
+K0_hm_trim_x64	zerogo::crossRef
+finc_full	fincore/compiler::main	all finc commands
+finc_build	fincore/compiler/cmd/build::CmdBuild	finc build (builds K0)
+finc_build	fincore/compiler::preloadLocalDiscover	main.fc setup before dispatch
+finc_build	fincore/compiler/pool::SliceEq
+finc_test	fincore/compiler/cmd/test::CmdTest	finc test (keeps the K0 packages tested)
+finc_build_min	fincore/compiler/cmd/build::CmdBuild	finc build without verify.RunAll and without non-amd64 backends (deletions in build.fc)
+finc_build_min	fincore/compiler::preloadLocalDiscover	
+finc_build_min	fincore/compiler/pool::SliceEq	
+finc_test_min	fincore/compiler/cmd/test::CmdTest	same cuts as finc_build_min

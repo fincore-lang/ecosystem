@@ -1,0 +1,15 @@
+#!/bin/bash
+# mkstubs.sh: stubs.hmir from sigs0.txt (one High-MIR signature per line, hand-written from the
+# FinCore originals of unit #0). A function that unit #0 has committed gets no stub.
+W=$(cd "$(dirname "$0")" && pwd)
+{
+echo "// Stubs of unit #0 functions that are not committed yet: signatures only."
+grep -v '^#' $W/sigs0.txt | grep . | while read -r line; do
+  name=$(echo "$line" | sed -E 's/^func (@[^(]+)\(.*/\1/')
+  grep -qF "func $name(" $W/dep0/*.hmir 2>/dev/null && continue
+  res=$(echo "$line" | sed -nE 's/.*\) -> ([^{]+[^ {]) *(effects.*)?\{?$/\1/p' | sed 's/ effects.*//')
+  echo "$line {"
+  if [ -n "$res" ]; then echo "  %z: $res = zero"; echo "  ret %z"; else echo "  ret"; fi
+  echo "}"
+done
+} > $W/stubs.hmir

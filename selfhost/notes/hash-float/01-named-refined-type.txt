@@ -1,0 +1,16 @@
+# 01 A named refined type loses its predicate
+
+Input: `01-named-refined-type.hmir`.
+
+    type @t.Idx = {u32 | ult(self, 16)}
+    func @t.id(%i: @t.Idx) -> u32 { ret %i }
+    ... call @t.id(%i) with %i = 20
+
+Command: `zerogo fmt 01-named-refined-type.hmir`, `zerogo test 01-named-refined-type.hmir`.
+
+Got: fmt prints `type @t.Idx = u32` and `%i: u32`. The test passes: the call with 20 is accepted.
+
+Expected: fmt keeps `{u32 | ult(self, 16)}`; the call with 20 traps, as it does when the
+refined type is written in place (then the test binary dies with SIGILL, see t3.hmir).
+
+Workaround: write every refined type in place, without a name.

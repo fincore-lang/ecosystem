@@ -1,0 +1,32 @@
+# 01. A named structure as an array element loses its field names when another named structure has the same shape
+
+When two named structure types have the same shape, a field step after an index step
+(`%s.Lines[3].Line`) is refused, and `zerogo fmt` prints the element type of the array as
+the bare shape `struct(u32, u32, u32)`. That printed text no longer passes the reader.
+In the x64 package `@x64.LineEntry` has the shape of `@ir.FieldDef`.
+
+Smallest input:
+
+```
+type @a.E = struct(X: u32, Y: u32, Z: u32)
+type @b.L = struct(CodeOff: u32, FileID: u32, Line: u32)
+type @b.S = struct(Lines: array(4, @b.L), N: u32)
+func @test.b.T() -> u8 effects [Alloc, State] {
+  %s: ptr(@b.S) = new
+  %one: u32 = const 1
+  store (addr %s.Lines[3].Line), %one
+  %l: u32 = load (addr %s.Lines[3].Line)
+  if (eq %l, 1) { ret 0 }
+  ret 1
+}
+```
+
+Command: `zerogo test t1.hmir`.
+Got: `t1.hmir:7: a field name needs a named structure type with field names`.
+Expected: `--- PASS: test.b.T` (this is the output when the line `type @a.E` is removed).
+
+`zerogo fmt` on a file with `@x64.State` prints `Lines: array(@x64.MaxLines, struct(u32, u32, u32))`.
+
+Workaround: name the element through a typed pointer,
+`%e: ptr(@b.L) = addr %s.Lines[3]`, then `addr %e.Line`. In types.hmir the field
+`Lines` keeps the text `@x64.LineEntry` by hand: this one line is not a fixed point of fmt.

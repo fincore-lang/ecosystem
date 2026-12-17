@@ -1,0 +1,19 @@
+#!/bin/bash
+# main.sh IN.hmir OUT.hmir: copy IN and add a @main that calls every @test.*() -> u8, so that
+# `zerogo build --high-mir -v` can print the report of the chain.
+in=$1; out=$2
+cp "$in" "$out"
+{
+  grep -q 'extern @process.exit(' "$in" || echo 'extern @process.exit(%0: u8) effects [Exit]'
+  echo 'func @main() {'
+  echo '  %acc0: u8 = const 0'
+  i=0
+  for t in $(grep -o '^func @test\.[A-Za-z0-9_.]*()' "$in" | sed 's/^func @//; s/()$//'); do
+    echo "  %r$i: u8 = call @$t()"
+    echo "  %acc$((i+1)): u8 = bit_or %acc$i, %r$i"
+    i=$((i+1))
+  done
+  echo "  call @process.exit(%acc$i)"
+  echo '  ret'
+  echo '}'
+} >> "$out"

@@ -1,0 +1,10 @@
+# Turns the output of ref into the constant tables of hm/softfloat (data only, no code).
+import subprocess, sys
+def rows(arg):
+    out = subprocess.run(['./ref', arg], capture_output=True, text=True, check=True).stdout
+    return [l.split() for l in out.strip().split('\n')]
+for name, arg in (('grid64', 'grid64'), ('grid32', 'grid32'), ('ints', 'fromint')):
+    r = rows(arg)
+    cells = ', '.join(c for row in r for c in row)
+    print(f'{name} {len(r)}')
+    open(f'{name}.cells', 'w').write(cells)

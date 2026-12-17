@@ -1,0 +1,21 @@
+# Add `yield` at the end of an `if` region that has no end. Reads and rewrites the files named.
+import sys, re
+for p in sys.argv[1:]:
+    lines = open(p).read().split('\n')
+    out = []
+    stack = []  # for each open brace: is it an if/else region?
+    for ln in lines:
+        s = ln.strip()
+        if s.startswith('}'):
+            if stack:
+                is_if = stack.pop()
+                prev = out[-1].strip() if out else ''
+                if is_if and not re.match(r'(ret|break|next|yield)\b', prev):
+                    ind = ln[:len(ln)-len(ln.lstrip())]
+                    out.append(ind + '  yield')
+            if s.endswith('{'):
+                stack.append(True)  # } else {
+        elif s.endswith('{'):
+            stack.append(bool(re.search(r'(= if |^if )', s)))
+        out.append(ln)
+    open(p, 'w').write('\n'.join(out))

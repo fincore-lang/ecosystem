@@ -1,0 +1,32 @@
+#!/bin/bash
+# Concatenate dependencies and one package in order, then run fmt checks and the tests.
+# Usage: check.sh frame|opt
+set -u
+P=$1
+D=$(cd "$(dirname "$0")/.." && pwd)
+W=$D/_work
+Z=$HOME/projects/fincore-verify-text-main/zerogo/bin/zerogo
+source $HOME/projects/fincore-verify-text-main/runs/env.sh
+git -C $HOME/projects/fmir-hm-ir-main show 548d0df:hm/ir/types.hmir > $W/ir-types.hmir
+OUT=$W/$P-all.hmir
+DEPS="$W/ir-types.hmir $W/stubs.hmir"
+[ "$P" = opt ] && DEPS="$DEPS $D/frame/types.hmir"
+cat $DEPS $D/$P/types.hmir $(ls $D/$P/*.hmir | grep -v types.hmir | grep -v _test | sort) $(ls $D/$P/*_test.hmir 2>/dev/null | sort) > $OUT
+# A file alone does not know the names of its dependencies. So format the dependencies with
+# and without the file: the lines that the file adds must be the file itself.
+cat $DEPS > $W/deps.hmir
+$Z fmt $W/deps.hmir > $W/deps.fmt 2>&1
+cat $W/deps.hmir $D/$P/types.hmir > $W/deps2.hmir
+for f in $D/$P/types.hmir $(ls $D/$P/*.hmir | grep -v types.hmir); do
+  PREV=$W/deps2.hmir
+  [ $f = $D/$P/types.hmir ] && PREV=$W/deps.hmir
+  case $f in *_test.hmir) cat $W/deps2.hmir $(ls $D/$P/*.hmir | grep -v types.hmir | grep -v _test | sort) > $W/deps3.hmir; PREV=$W/deps3.hmir;; esac
+  cat $PREV $f > $W/one.hmir
+  $Z fmt $W/one.hmir > $W/one.fmt 2>&1 || { echo "FMT ERROR $f"; head -5 $W/one.fmt; continue; }
+  $Z fmt $PREV > $W/prev.fmt 2>&1
+  diff $W/prev.fmt $W/one.fmt | grep '^>' | sed 's/^> //' | grep -v '^$' > $W/added.txt
+  grep -v '^$' $f | diff -q - $W/added.txt >/dev/null || { echo "NOT FIXED: $f"; grep -v '^$' $f | diff - $W/added.txt | head -10; }
+done
+$Z test $OUT > $W/$P-test.out 2>&1; rc=$?
+grep -v '^--- PASS' $W/$P-test.out | head -40
+echo "PASS=$(grep -c '^--- PASS' $W/$P-test.out) FAIL=$(grep -c '^--- FAIL' $W/$P-test.out) TESTS=$(grep -c '^func @test\.' $OUT) rc=$rc"

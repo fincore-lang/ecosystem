@@ -1,0 +1,24 @@
+# 01: the printer loses the name of an array length when two constants have one value
+
+Smallest input (`a.hmir`):
+
+```
+const @p.A: usize = 4
+const @p.B: usize = 4
+type @p.S = struct(X: array(@p.A, u32), Y: array(@p.B, u32))
+```
+
+Command: `zerogo fmt a.hmir`
+
+Got: `type @p.S = struct(X: array(@p.A, u32), Y: array(@p.A, u32))`
+
+Expected: the text unchanged; `Y` keeps the length `@p.B`.
+
+The spelling of a length is attached to the structural type `array(4, u32)`, so the
+second field takes the name of the first. In `hm/ir/types.hmir` this hits
+`TypeTable.SigTypes` (MaxSigTypes printed as TypeHashSize, both 65536) and
+`Module.ParamVals`, `Module.ParamTypes` (MaxParams printed as MaxStrs, both 16384).
+
+Workaround: none that keeps the capacities. The canonical file uses the printed names; a
+comment next to the type says which limit each field really has. If one of these limits
+changes later, the field must be checked by hand.

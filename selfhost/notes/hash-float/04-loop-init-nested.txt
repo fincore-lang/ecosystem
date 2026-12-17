@@ -1,0 +1,6 @@
+# 04 A nested expression as the first value of a loop
+
+Input: `04-loop-init-nested.hmir`: `loop (%i: u32 = (add.wrap %a, 1)) {...}`.
+Got: "highmir: @test.t.A: %2 = loop: value %4 is used before its definition" (line of the function).
+Expected: accepted, or "a carried value takes a value, not an expression" at the reader.
+Workaround: bind the expression before the loop.

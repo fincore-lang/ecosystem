@@ -1,0 +1,35 @@
+#!/bin/bash
+# chain.sh small|full: run every test of cnf, rup and cdcl alone through `zerogo build
+# --high-mir -v` and print the lines of the chain. small: the tables get small sizes, so that
+# the interpreter of the chain can run the program and compare it with the x64 code.
+cd "$(dirname "$0")/.."
+source $HOME/projects/fincore-verify-text-main/runs/env.sh
+Z=$R/zerogo/bin/zerogo
+w=_work/chain-$1; rm -rf $w; mkdir -p $w
+for f in cnf/cnf.hmir rup/rup.hmir cdcl/cdcl.hmir cnf/cnf_test.hmir rup/rup_test.hmir cdcl/cdcl_test.hmir; do
+  b=$(basename $f)
+  if [ "$1" = small ]; then
+    sed -e 's/^const @cnf.MaxVars: u32 = 1 << 15$/const @cnf.MaxVars: u32 = 1 << 10/' \
+        -e 's/^const @cnf.LitCodes: u32 = 1 << 16$/const @cnf.LitCodes: u32 = 1 << 11/' \
+        -e 's/^const @cnf.MaxClauses: u32 = 1 << 17$/const @cnf.MaxClauses: u32 = 1 << 12/' \
+        -e 's/^const @cnf.MaxLits: u32 = 3 << 17$/const @cnf.MaxLits: u32 = 3 << 12/' \
+        -e 's/^const @rup.MaxClauses: u32 = 3 << 16$/const @rup.MaxClauses: u32 = 3 << 11/' \
+        -e 's/^const @rup.MaxLits: u32 = 1 << 20$/const @rup.MaxLits: u32 = 1 << 15/' \
+        -e 's/^const @cdcl.MaxClauses: u32 = 3 << 16$/const @cdcl.MaxClauses: u32 = 3 << 11/' \
+        -e 's/^const @cdcl.MaxLits: u32 = 1 << 20$/const @cdcl.MaxLits: u32 = 1 << 15/' \
+        -e 's/^const @cdcl.MaxCert: usize = 3 << 16$/const @cdcl.MaxCert: usize = 3 << 11/' $f > $w/$b
+  else cp $f $w/$b; fi
+done
+for pkg in cnf rup cdcl; do
+  case $pkg in cnf) deps="cnf.hmir";; rup) deps="cnf.hmir rup.hmir";; cdcl) deps="cnf.hmir rup.hmir cdcl.hmir";; esac
+  for t in $(grep -o '^func @test\.[A-Za-z0-9_.]*' $w/${pkg}_test.hmir | sed 's/^func @//'); do
+    (cd $w; cat $deps ${pkg}_test.hmir) | sed "s/^func @test\./func @skip./; s/^func @skip\.${t#test.}(/func @test.${t#test.}(/" > $w/$t.hmir
+    _work/main.sh $w/$t.hmir $w/${t}_main.hmir
+    start=$(date +%s)
+    out=$(timeout 900 $Z build --high-mir -v -o $w/$t.bin $w/${t}_main.hmir 2>&1); rc=$?
+    $w/$t.bin >/dev/null 2>&1; run=$?
+    echo "== $t build=$rc run=$run time=$(( $(date +%s) - start ))s"
+    echo "$out" | grep '|' | awk -F'|' '{printf "   %-28s %s %s\n", $2, $4, ($6 ~ /limit/ ? "(limit)" : "")}'
+    echo "$out" | grep -v '|' | grep -v 'largest function' | sed 's/^/   /'
+  done
+done

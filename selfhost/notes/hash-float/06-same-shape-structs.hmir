@@ -1,0 +1,11 @@
+type @t.A = struct(X: u64, Y: u64)
+type @t.B = struct(P: u64, Q: u64)
+
+func @test.t.A() -> u8 {
+  %a: @t.A = make (1, 2)
+  %b: @t.B = make (3, 4)
+  %x: u64 = field %a.X
+  %q: u64 = field %b.Q
+  if (and (eq %x, 1), (eq %q, 4)) { ret 0 }
+  ret 1
+}

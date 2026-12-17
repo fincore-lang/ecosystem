@@ -1,0 +1,10 @@
+#!/bin/bash
+# show.sh Name... : print FinCore functions (Recv.Method or plain) from src/, with comments.
+for n in "$@"; do
+if [[ $n == *.* ]]; then r=${n%%.*}; m=${n#*.}; pat="^func \([a-z]+ (const )?\*?$r\) $m\("; else pat="^func $n\("; fi
+grep -nE "$pat" src/*.fc | head -1 | while IFS=: read f L rest; do
+  s=$L; while [ $s -gt 1 ] && sed -n "$((s-1))p" $f | grep -q '^//'; do s=$((s-1)); done
+  echo "### $(basename $f):$L"
+  awk -v s=$s -v L=$L 'NR>=s{print} NR>=L && /^}/{exit}' $f
+done
+done

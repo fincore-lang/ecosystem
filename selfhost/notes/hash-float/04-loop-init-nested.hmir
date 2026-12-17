@@ -1,0 +1,10 @@
+func @test.t.A() -> u8 {
+  %a: u32 = const 1
+  %five: u32 = const 5
+  %s: u32 = loop (%i: u32 = (add.wrap %a, 1)) {
+    if (ule %five, %i) { break %i }
+    next (add.wrap %i, 1)
+  }
+  if (eq %s, 5) { ret 0 }
+  ret 1
+}

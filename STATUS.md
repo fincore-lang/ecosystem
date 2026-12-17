@@ -17,6 +17,8 @@
 
 ## Разлики между публикувана версия, код и отчет
 
+- [Самохостване от main](selfhost/README.md) · ZeroGo 4c7dfd4 използва fmir 0.3.29, fsolve 0.2.6, fverify 0.3.30 и fcodegen 0.7.47. Следващите данни са от предходната проверка.
+
 - [finc.mod на ZeroGo](https://github.com/fincore-lang/zerogo/blob/7c3e535/finc.mod) и [манифестът на finc](https://github.com/fincore-lang/fincore/blob/c3e06f7/compiler/finc.mod) искат fmir 0.3.28, fsolve 0.2.6, fverify 0.3.29 и fcodegen 0.7.46. В [main.fc](https://github.com/fincore-lang/fmir/blob/0deaa10/main.fc) низът за версията на CLI е константа. За повторение на резултат записвайте и ревизията.
 - В [ir/module.fc](https://github.com/fincore-lang/fmir/blob/e7b2d499bccfafb17394376d9bf6af56d5ca1117/ir/module.fc) MaxAllocs е 1024. Стойността 512 в по-ранните измервания описва предишен вход. По-високият таван не решава пълнотата на анализа.
 - В [mir/hash.fc](https://github.com/fincore-lang/fincore/blob/59c2f40e801d34a51a8a752094d49c77cafebe33/compiler/mir/hash.fc) MaxHashFuncs също е 1024. Това е отделен лимит за функции. Нужен е отрицателен тест за промяна извън събрания граф.

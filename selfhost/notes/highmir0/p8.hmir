@@ -1,0 +1,15 @@
+const @p.N: usize = 4
+type @p.Region = struct(Func: u32, First: u32, Last: u32, Up: u32)
+type @p.Value = struct(Type: u32, Func: u32, Local: u32, Def: u32)
+type @p.G = struct(Values: array(@p.N, @p.Value), Regions: array(@p.N, @p.Region))
+func @test.p.A() -> u8 effects [Alloc, State] {
+  %g: ptr(@p.G) = new
+  %p: ptr(@p.Value) = addr %g.Values[1]
+  store (addr %p.Def), 7
+  %q: ptr(@p.Region) = addr %g.Regions[1]
+  store (addr %q.Up), 8
+  %v: u32 = load (addr %p.Def)
+  %w: u32 = load (addr %q.Up)
+  if (and (eq %v, 7), (eq %w, 8)) { ret 0 }
+  ret 1
+}

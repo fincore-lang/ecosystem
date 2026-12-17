@@ -1,0 +1,10 @@
+#!/bin/bash
+# Run every test of the concatenated package alone and print its result line.
+D=$(cd "$(dirname "$0")/.." && pwd)
+Z=$HOME/projects/fincore-verify-text-main/zerogo/bin/zerogo
+S=$D/_work/each; mkdir -p $S
+for t in $(grep -o '^func @test\.[A-Za-z0-9_.]*' $D/_work/ir-all.hmir | sed 's/^func @test\.//'); do
+  python3 $D/_work/one.py $D/_work/ir-all.hmir $S/one.hmir $t
+  $Z test $S/one.hmir > $S/one.out 2>&1; rc=$?
+  echo "$t rc=$rc $(head -1 $S/one.out | cut -c1-110)"
+done

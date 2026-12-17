@@ -1,0 +1,78 @@
+// Stubs of unit #0 functions that are not committed yet: signatures only.
+func @highmir.Graph.effectOf(%g: ptr(@highmir.Graph), %n: ptr(@highmir.Node), %f: u32) -> u32 effects [State] {
+  %z: u32 = zero
+  ret %z
+}
+func @highmir.IsSigned(%ty: u32) -> bool {
+  %z: bool = zero
+  ret %z
+}
+func @highmir.IntName(%ty: u32) -> str {
+  %z: str = zero
+  ret %z
+}
+func @highmir.EffectName(%i: u32) -> str {
+  %z: str = zero
+  ret %z
+}
+func @highmir.Printer.shapeName(%p: ptr(@highmir.Printer), %g: ptr(@highmir.Graph), %t: u32) -> bool effects [State] {
+  %z: bool = zero
+  ret %z
+}
+func @highmir.Printer.name(%p: ptr(@highmir.Printer), %out: slice(u8), %s: slice(u8)) effects [State] {
+  ret
+}
+func @highmir.Numbering.skipping(%nb: ptr(@highmir.Numbering), %g: ptr(@highmir.Graph), %f: u32, %skip: slice(bool), %names: slice(u32)) effects [State] {
+  ret
+}
+func @highmir.Graph.ViewNamed(%g: ptr(@highmir.Graph), %ty: u32) -> u32 effects [State] {
+  %z: u32 = zero
+  ret %z
+}
+func @highmir.Graph.CommentText(%g: ptr(@highmir.Graph), %i: u32) -> slice(u8) effects [State] {
+  %z: slice(u8) = zero
+  ret %z
+}
+func @highmir.Graph.AddExpr(%g: ptr(@highmir.Graph), %op: u8, %a: u32, %b: u32) -> u32 effects [State] {
+  %z: u32 = zero
+  ret %z
+}
+func @highmir.Graph.NumberName(%g: ptr(@highmir.Graph), %k: u32) -> slice(u8) effects [State] {
+  %z: slice(u8) = zero
+  ret %z
+}
+func @highmir.Graph.FindNumber(%g: ptr(@highmir.Graph), %name: slice(u8)) -> @highmir.FoundU32 effects [State] {
+  %z: @highmir.FoundU32 = zero
+  ret %z
+}
+func @highmir.Graph.AddComment(%g: ptr(@highmir.Graph), %kind: u8, %id: u32, %text: slice(u8)) -> bool effects [State] {
+  %z: bool = zero
+  ret %z
+}
+func @highmir.Graph.TypeOf(%g: ptr(@highmir.Graph), %v: u32) -> u32 effects [State] {
+  %z: u32 = zero
+  ret %z
+}
+func @highmir.Graph.KindOf(%g: ptr(@highmir.Graph), %ty: u32) -> u8 effects [State] {
+  %z: u8 = zero
+  ret %z
+}
+func @highmir.sameBytes(%a: slice(u8), %b: slice(u8)) -> bool effects [State] {
+  %z: bool = zero
+  ret %z
+}
+func @highmir.Parser.fail(%p: ptr(@highmir.Parser), %why: str) -> bool effects [State] {
+  %z: bool = zero
+  ret %z
+}
+func @highmir.Parser.next(%p: ptr(@highmir.Parser), %t: slice(u8)) effects [State] {
+  ret
+}
+func @highmir.Parser.isPunct(%p: ptr(@highmir.Parser), %ch: u8) -> bool effects [State] {
+  %z: bool = zero
+  ret %z
+}
+func @highmir.Graph.isLocal(%g: ptr(@highmir.Graph), %v: u32, %f: u32) -> bool effects [State] {
+  %z: bool = zero
+  ret %z
+}

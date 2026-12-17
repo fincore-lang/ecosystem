@@ -1,0 +1,131 @@
+# Tetris: какво иска от външния свят
+
+Дата: 2026-12-17. Само четене, нищо не е пускано или компилирано.
+[В] = проверено в кода. [И] = извод, не е проверено.
+
+## 1. Размер (редове / функции, включително методи)
+
+Функциите са преброени с grep на `^func` на най-горно ниво, затова са приблизителни.
+
+Игрова логика (чиста, без FFI):
+- tetris/game/tetris.fc: 438 реда, 20 функции. [В]
+- tetris/game/font.fc: 124 реда, 1 функция (таблица на глифове). [В]
+- tetris/render.fc: 280 реда, 6 функции (HUD, DAS вход, рисува само през `drawRect`). [В]
+- tetris/shaders.fc: 120 реда, 5 функции (2 шейдъра + SDF помощни). [В]
+- Общо логика: около 960 реда. Тестове: game/tetris_test.fc, 58 реда. [В]
+
+Платформен слой (native, Linux):
+- tetris/app_native.fc: 341 реда, 9 функции (главен цикъл, вход, висок резултат). [В]
+- tetris/vk/vk.fc: 693 реда, 13 функции (Vulkan рисувач на правоъгълници). [В]
+- window/window.fc 182 + window_linux.fc 1088 + gamepad_linux.fc 199: 1469 реда, 29 функции, 39 `extern`. [В]
+- vulkan/vulkan.fc: 776 реда, 79 `extern`, 56 структури. Tetris вика 48 различни функции от тях. [В]
+- Общо native glue на Linux: около 3280 реда.
+
+Не се използват от native Tetris: window_windows.fc (414 реда, 16 `extern`), vulkan/compute.fc (685 реда, в същия пакет `vulkan`, но без `extern`), app_web.fc (273), avr_bot (445), пакетът audio (2100 реда). [В]
+Audio идва само през `std/audio` в app_web.fc:8, не през пакета audio. Native версията няма звук. [В]
+
+Стандартна библиотека (само внесеното):
+- std/flag 804 реда, std/json 1550 (ползва се `GetUint`, `Builder`), std/rand 89, std/hot 253 (само за live reload), std/gpu 798 (типове за шейдъри, compile-time). [В]
+- Вградени функции без внос: `formatTo`, `FiberYield`, `cstr`, `ffiPtr`, `ffiSlicePtr`, `cFuncPtr`, `spirvBytes`. [В]
+
+## 2. Граници към външния свят
+
+(a) Директни системни извиквания. Самият Tetris не прави такива. Правят ги runtime-ът и std/hot:
+- Runtime linux_amd64 (fincore/runtime/linux_amd64/sys.s:14-48): read, write, close, poll, mmap, munmap, ioctl, clone, execve, exit_group, clock_gettime, openat, newfstatat и др. [В]
+- std/hot/hot_linux.fc:8-11: read, close, openat. Само за `finc watch --live`. [В]
+
+(b) Чужди споделени библиотеки (`extern`), Linux, native:
+- libc: getenv, strcmp, free (2 вида), open, read, close, poll. Общо 7 функции. [В] window_linux.fc:10-13, gamepad_linux.fc:29-32
+- libwayland-client: 12 функции (wl_display_*, wl_proxy_*). Ръчно описани протоколни таблици `wlInterface` за 9 интерфейса (wl_registry, compositor, surface, seat, keyboard, xdg_wm_base, xdg_surface, xdg_toplevel, wl_callback). [В] window_linux.fc:16-28, 111-300
+- libxcb: 14 функции. [В] window_linux.fc:31-75
+- libvulkan: 79 декларации във vulkan.fc, плюс 3 за повърхността (vkCreateWaylandSurfaceKHR, vkCreateXcbSurfaceKHR, vkDestroySurfaceKHR) във window_linux.fc:106-108. Tetris използва 48 + 3. [В]
+- Свързване: `link wayland-client`, `link xcb`, `link vulkan` във window/finc.mod и vulkan/finc.mod. Динамичен ELF с C `main` от runtime/linux_amd64/entry_dyn.s. [В] За чист статичен ELF няма път, защото Vulkan драйверът е .so. [И]
+- Windows: user32, kernel32, xinput1_4 (16 `extern` в window_windows.fc:83-113), плюс vkCreateWin32SurfaceKHR. [В]
+
+(c) Обратни извиквания от чужд код.
+- Само един: Wayland dispatcher `exportc func wlDispatch(w *Window, target u64, opcode u32, msg u64, args *[8]u64) i32` (window_linux.fc:436). Подава се като указател през `cFuncPtr(wlDispatch)` на `wl_proxy_add_dispatcher` (window_linux.fc:541, 595-636). Вика се синхронно от libwayland вътре в `wl_display_dispatch_pending`/`read_events`. [В]
+- Нишки на други места няма. X11 пътят и Vulkan не ползват обратни извиквания. [В]
+- Windows: не намерих `exportc`, значи няма WndProc обратно извикване. Ползва се PeekMessage/DispatchMessage. [В частично: grep по `exportc`]
+
+(d) Нишки, часовници, сън.
+- Нишки: няма. `FiberYield()` в края на всеки кадър (app_native.fc:324) е кооперативна точка. [В]
+- Часовник: `clock.Now()` (монотонен) и `clock.UnixNs()` за семе на PRNG (app_native.fc:269-271). В runtime-а това е clock_gettime (sys.s:1006, 1025). [В]
+- Сън: `clock.Sleep(16ms)` само докато се чака преоразмеряване (app_native.fc:333). Иначе кадърът се пази от FIFO present mode (VK_PRESENT_MODE_FIFO_KHR, vk.fc). [В]
+- Часовници/таймери на операционната система няма. Падането на частите върви от `dtNs` в `st.Tick`. [В]
+
+(e) Файлове, ресурси, шейдъри.
+- Един файл: `.finc_tetris_score.json` в текущата папка, чете се с `fs.ReadFileInto`, пише се с `fs.WriteFile` (app_native.fc:35-56). Съдържание `{"high_score":N}`. [В]
+- Аргументи: `--level/-l`, `--no-ghost`, `--test/-t` през std/flag и `env`. [В]
+- Шейдърите не са файлове. Пишат се на FinCore (`shader(vertex) func QuadVert`, `shader(fragment) func QuadFrag`, shaders.fc:17, 59) и компилаторът ги превежда директно в SPIR-V 1.3. `spirvBytes(QuadVert)` връща `const []byte` във вградените данни (app_native.fc:20-26). Няма glslc, няма външен инструмент. [В]
+- В шейдъра има `grad(tileBevelSDF, x, y)`, автоматично диференциране, което компилаторът разгръща. Това е най-тежката част за пренасяне в High-MIR. [В]
+- Значи High-MIR има нужда от SPIR-V генератор вътре в компилатора, или от готови байтове. [И]
+- Няма текстури, шрифтове от файл или звук. Шрифтът е 5x7 растерна таблица в кода (font.fc), рисува се като правоъгълници. [В]
+
+(f) Памет.
+- Tetris няма куп. `package ... with FFI, Globals` и проверката Layer-2 Total (коментарите в tetris.fc:1, shaders.fc:2) твърдят нулев GC. Само масиви с фиксиран размер (`[MaxSwapImages]u64`, буфери на стека). [В]
+- Памет от ОС: `region r {}` в runtime-а ползва статичен слаб от 64 KiB и mmap за препълване (sys.s:380-439). Tetris не използва `region`. [В за runtime, В че Tetris не го ползва само по grep]
+- `std/hot` държи буфер от 256 KiB на стека (hot_linux.fc:29). [В]
+- mmap чрез Wayland keymap fd се затваря, не се map-ва (window_linux.fc:550). [В]
+- Чужда памет: Vulkan и libwayland/xcb заделят вътрешно. `xcb_poll_for_event` връща указател, който се освобождава с `free` (window_linux.fc:12-13, 896). [В]
+
+## 3. Езикови възможности, които се ползват
+
+- Структури с методи (`func (g *State) Move`), указатели `*T` и `const *T`. [В]
+- Enum (`PieceKind`, `EventKind`, `BackendKind`) и `match` над тях (tetris.fc:53, 67). [В]
+- Параметризирани типове: `json.Builder[128]` (app_native.fc:51), `ecs.History[game.State,16]` (само web). Игровата логика няма generics. [В]
+- Затваряния и интерфейси: в native пътя няма. Видях `FS`, `Clock`, `Stdio`, `Env`, `Syscall` като вградени capability типове (параметри на `main`). [В]
+- Ефекти/възможности: `with FFI, Globals, Guarded`. Функция с `with FFI` може да вика чужд код. [В]
+- Горутини: няма. Само `FiberYield()`. [В]
+- Float: само f32 (цветове, координати, шейдъри). Няма f64 в Tetris, f64 само в std/rand. [В]
+- Ограничения във вида на параметри: `where count == 8`, `where n <= i64(len(buf))` на `extern` (gamepad_linux.fc:30). [В]
+- Структури с точна C подредба: `PushData` (8 x f32, 32 байта, vk.fc:19-28), `vkWaylandSurfaceCreateInfoKHR` с ръчни `_pad` полета (window_linux.fc:90-99), `jsEvent` 8 байта, `pollfd`, `wlInterface`/`wlMessage`, 56 Vulkan структури "точна System V x86_64 подредба". [В]
+- Указатели като `u64`: манипулатори (`instance u64`), `cstr("...")` връща u64 адрес, `ffiPtr(&x)`, `ffiSlicePtr(slice)` за `pCode`. [В]
+- Вариадични чужди извиквания: не намерих. `wl_proxy_marshal_array_flags` е с масив, не с `...`. [В частично]
+- Един `extern` символ с две сигнатури (xcb_change_property, wl_proxy_marshal_array_flags) за различни типове аргументи. [В]
+- Конвенция за обратното извикване: C ABI System V, подписът на `wlDispatch` с `exportc`. Windows не е проверено. [В Linux]
+- Вложени блокове `{ ... }` вътре във функции с FFI, вероятно граница на небезопасна област. [И]
+- `grad(f, x, y)` и `shader(...)` функции. [В]
+
+## 4. Цели и избор на платформа
+
+- Файловете избират цел с `package main on linux || windows` (app_native.fc:4), `on web` (app_web.fc:5), `on linux` / `on windows` в window и audio. Файловете `_linux`/`_windows` са избор през `on`, не през име. [В]
+- Цели в tetris/finc.mod: native Linux (по подразбиране), `windows_amd64`, `web` (WebGPU + WASM, 11 `fc_web_*` JS extern, app_web.fc:11-21), `atmega32u4` (avr_bot, отделен модул). [В]
+- Linux backend: Wayland ако `WAYLAND_DISPLAY` е зададена и `FINC_X11` не е "1", иначе X11 през xcb (window_linux.fc:795-830). [В]
+- Windows backend: user32/kernel32 + Vulkan. [В]
+- Не е видяна поддръжка за macOS или ARM. [В]
+
+## 5. Тестване днес
+
+- `finc test -v ./game`: 3 теста в tetris_test.fc (чанта от 7, движение/задържане/твърд пад, изчистване на ред и точки). Само логика. [В]
+- Window: 2 теста (имена на backend, опашка за събития, window_test.fc). Нищо за прозорец. [В]
+- Headless `--test` (app_native.fc:155-191): проверява SPIR-V магическо число 0x07230203 на двата шейдъра, `Hold`, и изчистване на ред с `HardDrop`. Печата ред `finc-tetris self-test: spv=true ... ` и връща грешка при провал. [В]
+- CI (tetris/.github/workflows/ci.yml): `finc check`, `finc test ./game`, кръстосани сборки web, windows, avr. Native Linux не се стартира в CI, нито се прави снимка на екрана. [В]
+- Няма снимки на екрана, няма тест с рисуване, няма запис на вход. [В]
+- Приемен тест за пренаписването [И]: (1) пренесете трите теста от tetris_test.fc; (2) детерминистичен сценарий: `game.New(seed, level, hs)` + подредба от вход + сравнение на `Board`, `Score`, `Lines` (PRNG е xorshift64*, std/rand/rand.fc:6-30, затова редът на частите е възпроизводим по семе); (3) сравнение на `drawRect` извикванията: render.fc вика една функция `drawRect(x,y,w,h,r,g,b,mode)`, така че списъкът от извиквания за даден `State` е точен изход за сравнение без GPU; (4) проверка на SPIR-V байтовете или поне на магическото число.
+
+## 6. Най-малък вертикален срез (Linux amd64, един кадър)
+
+Път X11/xcb, защото е най-кратък. Wayland иска ръчните протоколни таблици и обратно извикване, около 500 реда. [И]
+
+Прозорец (libxcb + libc), 10 функции:
+xcb_connect, xcb_connection_has_error, xcb_get_setup, xcb_setup_roots_iterator, xcb_generate_id, xcb_create_window, xcb_map_window, xcb_flush, xcb_poll_for_event, free. (Заглавие и close-протокол са по избор.) [И по window_linux.fc:719-776]
+
+Повърхност (libvulkan): vkCreateXcbSurfaceKHR. Нужни са и разширенията `VK_KHR_surface`, `VK_KHR_xcb_surface` като `char**`. [И по window_linux.fc:927-960]
+
+Vulkan, кадър с изчистване на цвят, 28 функции:
+CreateInstance, EnumeratePhysicalDevices, GetPhysicalDeviceQueueFamilyProperties, GetPhysicalDeviceSurfaceSupportKHR, CreateDevice, GetDeviceQueue, GetPhysicalDeviceSurfaceCapabilitiesKHR, GetPhysicalDeviceSurfaceFormatsKHR, CreateSwapchainKHR, GetSwapchainImagesKHR, CreateImageView, CreateRenderPass, CreateFramebuffer, CreateCommandPool, AllocateCommandBuffers, CreateSemaphore, CreateFence, WaitForFences, AcquireNextImageKHR, ResetFences, ResetCommandBuffer, BeginCommandBuffer, CmdBeginRenderPass, CmdEndRenderPass, EndCommandBuffer, QueueSubmit, QueuePresentKHR, DeviceWaitIdle. [В по vk.fc, списъкът от 48]
+
+Един нарисуван правоъгълник добавя 8 функции: CreateShaderModule, CreatePipelineLayout, CreateGraphicsPipelines, CmdBindPipeline, CmdSetViewport, CmdSetScissor, CmdPushConstants, CmdDraw. Освен това са нужни SPIR-V байтове (два шейдъра) като данни.
+
+Общо: 10 + 1 + 28 + 8 = 47 чужди функции (без Destroy*) и 2 споделени библиотеки (libxcb, libvulkan) плюс libc.free.
+
+Какво иска High-MIR като примитиви [И]:
+1. Общ FFI: зареждане на .so по име и извикване на символ със System V аргументи (цели числа, указатели, f32).
+2. Достъп до памет: адрес на локален буфер/структура, четене и запис на полета с точна подредба (ръчни pad).
+3. Адрес на данни (SPIR-V байтове, низове с нула в края) като u64.
+4. Часовник: `clock.Now()` (нужен е за падането на частите, не за първия кадър).
+5. Излизане от главния цикъл по събитие закриване (process.exit вече го има).
+6. Не са нужни за един кадър: обратни извиквания, нишки, файлове (файлът за резултата е по избор).
+Обратно извикване иска само Wayland. Ако искате само X11, няма обратни извиквания. [И]
+
+Заключение: най-голямата пропаст е общ FFI за чужди библиотеки, не нови примитиви за времето или файловете. Игровата логика и render.fc (около 960 реда) нямат зависимости и са чисто пренасяне.

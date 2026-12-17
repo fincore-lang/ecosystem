@@ -1,0 +1,18 @@
+func @t.odd(%x: u64) -> bool {
+  ret (ne (bit_and %x, 1), 0)
+}
+
+func @t.either(%a: u64, %b: u64) -> bool {
+  %p: bool = call @t.odd(%a)
+  %q: bool = call @t.odd(%b)
+  if (or %p, %q) { ret true }
+  ret false
+}
+
+func @test.t.A() -> u8 {
+  %a: u64 = const 2
+  %b: u64 = const 3
+  %r: bool = call @t.either(%a, %b)
+  if %r { ret 0 }
+  ret 1
+}

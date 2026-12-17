@@ -1,0 +1,18 @@
+# 03: `const bits` of a float does not take a named constant
+
+Input:
+
+```
+const @p.Half: u64 = 4602678819172646912
+func @p.h() -> f64 {
+  %h: f64 = const bits @p.Half
+  ret %h
+}
+```
+
+Command: `zerogo test a.hmir` (or `zerogo fmt a.hmir`).
+Got: `expected a constant`.
+Expected: the float with the pattern of `@p.Half`, as `const @p.Half` gives for an integer.
+
+Workaround used in `hm/ir/semwalk.hmir`: `%b: u64 = const @p.Half` and then
+`%h: f64 = reinterpret %b`.

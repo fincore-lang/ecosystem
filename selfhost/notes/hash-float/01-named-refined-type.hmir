@@ -1,0 +1,12 @@
+type @t.Idx = {u32 | ult(self, 16)}
+
+func @t.id(%i: @t.Idx) -> u32 {
+  ret %i
+}
+
+func @test.t.A() -> u8 {
+  %i: u32 = const 20
+  %r: u32 = call @t.id(%i)
+  if (eq %r, 20) { ret 0 }
+  ret 1
+}

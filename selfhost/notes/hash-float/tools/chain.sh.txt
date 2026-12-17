@@ -1,0 +1,10 @@
+#!/bin/bash
+# chain.sh FILE.hmir: adds a main that calls every test, builds with --high-mir -v and prints
+# the report of the verification chain and of the planner.
+source $HOME/projects/fincore-verify-text-main/runs/env.sh
+Z=$R/zerogo/bin/zerogo
+f=$1; base=$(basename ${f%.hmir}); w=$(dirname $0)/chain-$base.hmir
+{ cat "$f"; echo; echo "func @main() {"; i=0
+  for t in $(grep -o '^func @test\.[A-Za-z0-9_./$]*() -> u8' "$f" | sed 's/^func @\(.*\)() -> u8/\1/' | grep -E "${FILTER:-.}" | grep -v -E "${EXCLUDE:-^$}"); do echo "  %r$i: u8 = call @$t()"; i=$((i+1)); done
+  echo "  ret"; echo "}"; } > "$w"
+$Z build --high-mir -v -o "${w%.hmir}.bin" "$w"; echo "BUILD_RC=$?"

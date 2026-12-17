@@ -1,0 +1,42 @@
+#!/bin/bash
+# Concatenate the dependencies (read-only, from other clones) and package eval, then run the
+# tests. With --fmt it says which own files are not a fixed point of zerogo fmt.
+# The dependencies are the ir types, the ir functions named in irfuncs.txt (taken one by one,
+# because the ir files are still being written), softfloat, and the stubs wait-*.hmir for the
+# functions that do not exist yet.
+W=$(cd "$(dirname "$0")" && pwd)
+D=$(cd "$W/../.." && pwd)
+Z=$HOME/projects/fincore-verify-text-main/zerogo/bin/zerogo
+IR=$HOME/projects/fmir-hm-ir-main/hm/ir
+SF=$HOME/projects/fmir-hm-hash-float-main/hm/softfloat/softfloat.hmir
+OUT=$W/all.hmir
+own="$D/eval/types.hmir $(ls $D/eval/*.hmir | grep -v types.hmir | grep -v _test | sort)"
+tests="$(ls $D/eval/*_test.hmir 2>/dev/null | sort)"
+build() {
+  cat $IR/types.hmir
+  for name in $(grep -v '^#' $W/irfuncs.txt); do
+    awk -v n="func $name(" 'index($0, n) == 1 {on=1} on {print} on && /^}/ {on=0}' $IR/*.hmir
+  done
+  awk '/^func @test\./{skip=1} skip&&/^}/{skip=0;next} !skip' $SF
+  cat $(ls $W/wait-*.hmir 2>/dev/null) </dev/null
+}
+if [ "$1" = "--fmt" ]; then
+  # A file alone does not know the names of ir, so fmt runs on the dependencies and the file,
+  # and the part of the file is cut out again: from its first line to its last line of eval.
+  for f in $own $tests; do
+    first=$(head -1 $f)
+    { build; [ $f != $D/eval/types.hmir ] && cat $D/eval/types.hmir; cat $f; } > $W/fmt.in
+    $Z fmt $W/fmt.in > $W/fmt.all 2>&1 || { echo "FMT ERROR $f"; head -3 $W/fmt.all; continue; }
+    s=$(grep -n -F -x -- "$first" $W/fmt.all | tail -1 | cut -d: -f1)
+    if [ $f = $D/eval/types.hmir ]; then e=$(grep -n '^type @eval\.' $W/fmt.all | tail -1 | cut -d: -f1)
+    else e=$(grep -n '^}' $W/fmt.all | tail -1 | cut -d: -f1); fi
+    sed -n "${s},${e}p" $W/fmt.all > $W/fmt.tmp
+    if ! diff -q $W/fmt.tmp $f > /dev/null; then echo "NOT FIXED: $f (canonical text in $W/fmt.tmp)"; [ "$2" = "--write" ] && cp $W/fmt.tmp $f; fi
+  done
+  exit 0
+fi
+{ build; cat $own $tests </dev/null; } > $OUT
+$Z test $OUT > $W/test.out 2>&1; rc=$?
+grep -v '^--- PASS' $W/test.out | head -40
+n=0; [ -n "$tests" ] && n=$(cat $tests | grep -c '^func @test\.')
+echo "PASS=$(grep -c '^--- PASS' $W/test.out) FAIL=$(grep -c '^--- FAIL' $W/test.out) TESTS=$n rc=$rc"

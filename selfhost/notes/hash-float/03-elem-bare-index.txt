@@ -1,0 +1,5 @@
+# 03 elem does not take a bare number as index
+
+Input: `03-elem-bare-index.hmir`: `%e: u32 = elem %z[0]` gives "expected a value, for example %0".
+`var_get @x[0]` accepts the bare number. Expected: the same rule for every index step.
+Workaround: a `const` value for each index.

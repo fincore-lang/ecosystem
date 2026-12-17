@@ -1,0 +1,24 @@
+func @m.has(%k: u32) -> bool {
+  %no: bool = const false
+  ret %no
+}
+
+func @m.f(%n: u32) -> u32 {
+  %zero: u32 = const 0
+  %no: bool = const false
+  %result: u32 = loop (%k: u32 = %zero, %always: bool = %no) {
+    if (ule %n, %k) { break %k }
+    %dup: bool = call @m.has(%k)
+    %both: bool = or %always, %dup
+    if %dup { next (add.wrap %k, 2), %both }
+    next (add.wrap %k, 1), %both
+  }
+  ret %result
+}
+
+func @test.m.F() -> u8 {
+  %n: u32 = const 3
+  %r: u32 = call @m.f(%n)
+  if (eq %r, 3) { ret 0 }
+  ret 1
+}

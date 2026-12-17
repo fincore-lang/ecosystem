@@ -1,0 +1,146 @@
+// STUBS FOR CHECKING ONLY, not part of the package. They stand for @ir functions that the
+// ir author has not finished yet, with the signatures of the FinCore original. Replace this
+// file with the real ir files when they arrive.
+func @ir.TypeTable.SizeOf(%tt: ptr(@ir.TypeTable), %id: u32) -> u32 effects [State] {
+  %n: u32 = load (addr %tt.TypeCount)
+  if (or (eq %id, 0), (ule %n, %id)) { ret 0 }
+  %sz: u32 = load (addr %tt.Types[(convert.wrap %id)].CachedSz)
+  ret %sz
+}
+
+// Stub of @ir.OperandKindsOf: only the opcodes that the tests of frame and opt use.
+func @ir.OperandKindsOf(%op: u8, %aux: u8) -> @ir.OperandKinds {
+  %none: u8 = const 0
+  if (eq %op, @ir.OpConstInt) { ret (make (@ir.OKConst, %none, %none, %none)) }
+  if (or (eq %op, @ir.OpCopy), (eq %op, @ir.OpLoad)) { ret (make (@ir.OKVal, %none, %none, %none)) }
+  if (or (eq %op, @ir.OpBinary), (eq %op, @ir.OpCmp)) { ret (make (@ir.OKVal, @ir.OKVal, %none, %none)) }
+  if (eq %op, @ir.OpStore) { ret (make (@ir.OKVal, @ir.OKVal, %none, %none)) }
+  if (eq %op, @ir.OpAlloca) { ret (make (@ir.OKAlloc, @ir.OKOptVal, %none, %none)) }
+  if (eq %op, @ir.OpBr) { ret (make (@ir.OKBlock, %none, %none, %none)) }
+  if (eq %op, @ir.OpCondBr) { ret (make (@ir.OKVal, @ir.OKBlock, @ir.OKBlock, %none)) }
+  if (eq %op, @ir.OpCall) { ret (make (@ir.OKFunc, @ir.OKArgPos, %none, @ir.ArgsVals)) }
+  if (eq %op, @ir.OpReturn) {
+    if (eq %aux, 1) { ret (make (@ir.OKVal, %none, %none, %none)) }
+    ret (make (%none, %none, %none, %none))
+  }
+  ret (make (%none, %none, %none, %none))
+}
+
+// Stub of @ir.Module.InstArgs, as in the original.
+func @ir.Module.InstArgs(%m: ptr(@ir.Module), %ins: @ir.Inst) -> @ir.ArgSpan effects [State] {
+  %op: u8 = field %ins.Op
+  %aux: u8 = field %ins.Aux
+  %k: @ir.OperandKinds = call @ir.OperandKindsOf(%op, %aux)
+  %ak: u8 = field %k.Args
+  %zero: u32 = const 0
+  %start: u32 = if (eq %ak, @ir.ArgsVals) { yield (field %ins.B) } else { yield (field %ins.A) }
+  %cnt: u32 = if (eq %ak, @ir.ArgsVals) { yield (field %ins.C) } else { yield (field %ins.B) }
+  if (eq %ak, @ir.ArgsNone) { ret (make (%zero, %zero, true)) }
+  %args: u32 = load (addr %m.ArgCount)
+  %start64: u64 = convert.wrap %start
+  %cnt64: u64 = convert.wrap %cnt
+  %args64: u64 = convert.wrap %args
+  %end: u64 = add.wrap %start64, %cnt64
+  if (ult %args64, %end) { ret (make (%start, %zero, false)) }
+  ret (make (%start, %cnt, true))
+}
+
+// Stub of @ir.TypeTable.IsFloat.
+func @ir.TypeTable.IsFloat(%tt: ptr(@ir.TypeTable), %id: u32) -> bool effects [State] {
+  %n: u32 = load (addr %tt.TypeCount)
+  if (or (eq %id, 0), (ule %n, %id)) { ret false }
+  %k: u8 = load (addr %tt.Types[(convert.wrap %id)].Kind)
+  ret (eq %k, @ir.TKFloat)
+}
+
+// Stub of @ir.TypeTable.InternArray: appends a new array type, no hash.
+func @ir.TypeTable.InternArray(%tt: ptr(@ir.TypeTable), %elem: u32, %len: u32) -> u32 effects [State] {
+  %n: u32 = load (addr %tt.TypeCount)
+  %ni: usize = convert.wrap %n
+  store (addr %tt.Types[%ni].Kind), @ir.TKArray
+  store (addr %tt.Types[%ni].A), %elem
+  store (addr %tt.Types[%ni].B), %len
+  %esz: u32 = call @ir.TypeTable.SizeOf(%tt, %elem)
+  store (addr %tt.Types[%ni].CachedSz), (mul.wrap %esz, %len)
+  store (addr %tt.Types[%ni].CachedAl), 1
+  store (addr %tt.TypeCount), (add.wrap %n, 1)
+  ret %n
+}
+
+// Stub of @ir.Module.Const, as in the original.
+func @ir.Module.Const(%m: ptr(@ir.Module), %id: u32) -> i64 effects [State] {
+  %n: u32 = load (addr %m.ConstCount)
+  if (ule %n, %id) { ret 0 }
+  %v: i64 = load (addr %m.consts[(convert.wrap %id)])
+  ret %v
+}
+
+// Stub of @ir.Module.AddConst: a linear search instead of the hash.
+func @ir.Module.AddConst(%m: ptr(@ir.Module), %v: i64) -> u32 effects [State] {
+  %n: u32 = load (addr %m.ConstCount)
+  %zero: u32 = const 0
+  %found: u32 = loop (%i: u32 = %zero) {
+    if (ule %n, %i) { break %n }
+    if (eq (load (addr %m.consts[(convert.wrap %i)])), %v) { break %i }
+    next (add.wrap %i, 1)
+  }
+  if (ult %found, %n) { ret %found }
+  store (addr %m.consts[(convert.wrap %n)]), %v
+  store (addr %m.ConstCount), (add.wrap %n, 1)
+  ret %n
+}
+
+// Stub of @ir.Module.Fingerprint: a hash of the opcodes and operands only.
+func @ir.Module.Fingerprint(%m: ptr(@ir.Module)) -> u64 effects [State] {
+  %n: u32 = load (addr %m.InstCount)
+  %zero: u32 = const 0
+  %basis: u64 = const @ir.Fnv64Basis
+  %h: u64 = loop (%i: u32 = %zero, %acc: u64 = %basis) {
+    if (ule %n, %i) { break %acc }
+    %ins: @ir.Inst = load (addr %m.Insts[(convert.wrap %i)])
+    %op: u64 = convert.wrap (field %ins.Op)
+    %a: u64 = convert.wrap (field %ins.A)
+    %x: u64 = call @ir.HashMix64(%acc, %op)
+    %y: u64 = call @ir.HashMix64(%x, %a)
+    next (add.wrap %i, 1), %y
+  }
+  ret %h
+}
+
+// Stub of @ir.HashMix64, as in the ir package.
+func @ir.HashMix64(%h: u64, %v: u64) -> u64 {
+  ret (mul.wrap (bit_xor %h, %v), @ir.Fnv64Prime)
+}
+
+// Stub of @ir.Module.RecordProofStep: counts the steps only.
+func @ir.Module.RecordProofStep(%m: ptr(@ir.Module), %pass: u8, %rule: u8, %src: u64, %dst: u64, %ops: u32, %rup: u32) -> bool effects [State] {
+  %n: u32 = load (addr %m.ProofStepCount)
+  if (ule @ir.MaxProofSteps, (convert.wrap %n)) { ret false }
+  store (addr %m.ProofSteps[(convert.wrap %n)].PassID), %pass
+  store (addr %m.ProofSteps[(convert.wrap %n)].RuleKind), %rule
+  store (addr %m.ProofStepCount), (add.wrap %n, 1)
+  ret true
+}
+
+// Stub of @ir.Module.RecordLineage: counts the entries only.
+func @ir.Module.RecordLineage(%m: ptr(@ir.Module), %func_id: u32, %inst_idx: u32, %pass: u8, %kind: u8, %discharged: bool, %flags: u32) effects [State] {
+  %n: u32 = load (addr %m.LineageCount)
+  store (addr %m.LineageCount), (add.wrap %n, 1)
+  ret
+}
+
+// Stub of @ir.Module.AddProofFlags, as in the original.
+func @ir.Module.AddProofFlags(%m: ptr(@ir.Module), %func_id: u32, %inst_idx: u32, %pass: u8, %flags: u32) effects [State] {
+  %n: u32 = load (addr %m.InstCount)
+  if (ule %n, %inst_idx) { ret }
+  %at: ptr(u32) = addr %m.Insts[(convert.wrap %inst_idx)].ProofFlags
+  %old: u32 = load %at
+  %added: u32 = bit_and %flags, (bit_not %old)
+  if (ne %added, 0) {
+    store %at, (bit_or %old, %flags)
+    %kind: u8 = const 0
+    %dis: bool = ne (bit_and %added, @ir.PFDischarged), 0
+    call @ir.Module.RecordLineage(%m, %func_id, %inst_idx, %pass, %kind, %dis, %added)
+  }
+  ret
+}

@@ -1,0 +1,17 @@
+#!/bin/bash
+# Rewrite the function files of a package (not types.hmir) into the canonical text of fmt.
+# Usage: fmtfix.sh frame|opt FILE...   (run check.sh first: it writes deps2.hmir)
+set -eu
+P=$1; shift
+W=$(cd "$(dirname "$0")" && pwd); D=$(dirname $W)
+Z=$HOME/projects/fincore-verify-text-main/zerogo/bin/zerogo
+source $HOME/projects/fincore-verify-text-main/runs/env.sh
+for f in "$@"; do
+  PREV=$W/deps2.hmir
+  case $f in *_test.hmir) PREV=$W/deps3.hmir;; esac
+  cat $PREV $f > $W/one.hmir
+  $Z fmt $PREV > $W/a.fmt; $Z fmt $W/one.hmir > $W/b.fmt
+  n=$(wc -l < $W/a.fmt)
+  head -$n $W/b.fmt | cmp -s - $W/a.fmt || { echo "prefix differs: $f"; exit 1; }
+  tail -n +$((n+2)) $W/b.fmt > $f
+done

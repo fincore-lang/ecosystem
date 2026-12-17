@@ -1,0 +1,29 @@
+# 03. A nested expression as the first value of a carried loop value is refused
+
+Input (`03-nested-first-value-of-loop.hmir`):
+
+```
+type @t.P = struct(ok: bool, n: u32)
+
+func @t.f(%p: @t.P) -> u32 {
+  %zero: u32 = const 0
+  %r: u32 = loop (%i: u32 = %zero, %k: u32 = (field %p.n)) {
+    if (ule %k, %i) { break %i }
+    next (add.wrap %i, 1), %k
+  }
+  ret %r
+}
+```
+
+Command: `zerogo fmt 03-nested-first-value-of-loop.hmir` (and `zerogo test` with a test added).
+
+Got: `...:3: highmir: @t.f: %2 = loop: value %4 is used before its definition`, exit 1.
+The reader accepts the nested value, but it puts the node after the loop node (parse.fc,
+`loop`: the loop is added before its first values are read). The same happens with a named
+constant as a first value (`%seed: u64 = @x.Seed`), because a named constant also becomes a
+node.
+
+Expected: the text is accepted, as a nested value is accepted for other operands, or the
+reader refuses it with a clear message. The line points at the function, not at the loop.
+
+Workaround used: a named value before the loop (`%over0: bool = field %loaded.over`).

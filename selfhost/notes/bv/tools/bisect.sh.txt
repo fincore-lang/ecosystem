@@ -1,0 +1,20 @@
+#!/bin/bash
+# bisect.sh 'LINE': run the package sat with one test whose body has LINE, to find the
+# function that a check refuses (only the functions that the tests reach are compiled).
+. $HOME/projects/fincore-verify-text-main/runs/env.sh
+cd "$(dirname "$0")"
+{ cat ${FILES:-../sat/sat.hmir ../sat/proof.hmir}
+cat <<EOT
+func @test.x.T() -> u8 effects [Alloc, State] {
+  %s: ptr(@sat.Solver) = new
+  %tr: ptr(@sat.ProofTrace) = new
+  %v: u32 = const 3
+  %sl: slice(u32) = call @sat.Solver.decisionLemma(%s, %v)
+  %b: bool = const true
+$1
+  ret 0
+}
+EOT
+} > b1.hmir
+echo "== $1"
+$R/zerogo/bin/zerogo test b1.hmir 2>&1 | grep -v "passed\|not reached" | head -4

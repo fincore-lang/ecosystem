@@ -1,0 +1,17 @@
+import subprocess, sys
+Z='$HOME/projects/fincore-verify-text-main/zerogo/bin/zerogo'
+src=open(sys.argv[1]).read()
+a=src.index('func @test.')
+pre, body = src[:a], src[a:]
+lines=body.split('\n')
+def bad(ls):
+    open('dd.hmir','w').write(pre+'\n'.join(ls))
+    r=subprocess.run([Z,'test','dd.hmir'],capture_output=True,text=True)
+    return 'EvalVM gives another result' in r.stdout+r.stderr
+assert bad(lines)
+i=1
+while i < len(lines)-3:
+    t=lines[:i]+lines[i+1:]
+    if bad(t): lines=t
+    else: i+=1
+print('\n'.join(lines))

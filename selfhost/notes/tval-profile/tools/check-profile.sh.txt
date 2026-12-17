@@ -1,0 +1,13 @@
+#!/bin/bash
+# Concatenate the dependencies and profile in order; check, test, or fmt.
+D=$(cd "$(dirname "$0")/.." && pwd)
+Z=$HOME/projects/fincore-verify-text-main/zerogo/bin/zerogo
+source $HOME/projects/fincore-verify-text-main/runs/env.sh
+IR=$HOME/projects/fmir-hm-ir-main/hm/ir
+HM=$HOME/projects/fmir-hm-highmir0-main/hm/highmir
+OUT=$D/_work/profile/all.hmir
+cat $IR/types.hmir $IR/pool.hmir $IR/typetable.hmir $IR/module.hmir $HM/types.hmir $D/_work/profile/waiting.hmir $D/profile/types.hmir $(ls $D/profile/*.hmir | grep -v types.hmir | sort) > $OUT
+for f in $D/profile/*.hmir; do $Z fmt $f >/dev/null 2>&1 && ($Z fmt $f | diff -q - $f >/dev/null || echo "NOT FIXED: $f"); done
+$Z test $OUT > $D/_work/profile/test.out 2>&1; rc=$?
+grep -v '^--- PASS' $D/_work/profile/test.out | head -40
+echo "PASS=$(grep -c '^--- PASS' $D/_work/profile/test.out) FAIL=$(grep -c '^--- FAIL' $D/_work/profile/test.out) TESTS=$(grep -c '^func @test\.' $OUT) rc=$rc"

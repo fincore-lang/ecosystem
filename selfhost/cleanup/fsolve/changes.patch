@@ -1,0 +1,10 @@
+diff --git a/Makefile b/Makefile
+index a08b0e5..2470307 100644
+--- a/Makefile
++++ b/Makefile
+@@ -8,5 +8,3 @@ test:
+ 	$(FINC) test -v ./sat
+ 	$(FINC) test -v ./bv
+ 	$(FINC) test -v ./cdcl
+-	$(FINC) test -v ./chc
+-	$(FINC) test -v ./crown

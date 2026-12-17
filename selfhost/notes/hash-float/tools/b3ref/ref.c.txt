@@ -1,0 +1,17 @@
+// Prints BLAKE3 of the official test input (byte i = i % 251) for each length in argv,
+// and of "abc". Built from the official C sources of the blake3 crate 1.8.7.
+#include <stdio.h>
+#include <stdlib.h>
+#include "blake3.h"
+static unsigned char buf[102400];
+static void one(const unsigned char *p, size_t n, const char *tag) {
+  blake3_hasher h; unsigned char out[32];
+  blake3_hasher_init(&h); blake3_hasher_update(&h, p, n); blake3_hasher_finalize(&h, out, 32);
+  printf("%s ", tag); for (int i = 0; i < 32; i++) printf("%02x", out[i]); printf("\n");
+}
+int main(int argc, char **argv) {
+  for (size_t i = 0; i < sizeof buf; i++) buf[i] = (unsigned char)(i % 251);
+  for (int a = 1; a < argc; a++) one(buf, strtoul(argv[a], 0, 10), argv[a]);
+  one((const unsigned char *)"abc", 3, "abc");
+  return 0;
+}

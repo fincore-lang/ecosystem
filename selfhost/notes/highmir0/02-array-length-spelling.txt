@@ -1,0 +1,7 @@
+# 02: the printer spells an array length with another constant of the same value
+
+This is finding 01 of the ir unit (`fmir-hm-ir-main/hm/_work/findings/01-array-length-spelling.md`),
+seen again in highmir. In `type @highmir.Graph`, `zerogo fmt` prints `Args` and `Params` with
+`@highmir.MaxValues` (written `MaxArgs`), `FieldOf` and `ShapeOf` with `@highmir.MaxFuncs`
+(written `MaxTypes`) and `Spellings` with `@highmir.MaxExprs` (written `MaxSpellings`).
+The capacities are the same today. A comment above the type names the real limits.

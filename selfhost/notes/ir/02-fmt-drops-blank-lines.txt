@@ -1,0 +1,6 @@
+# 02: fmt drops blank lines between groups of constants and sorts types by name
+
+Not a defect in meaning, but it costs readability: `zerogo fmt` removes every blank line
+between top-level declarations and prints all `type` declarations sorted by name (with the
+types that use other types after them), not in the order of the source. Group comments
+must therefore describe their group in words.

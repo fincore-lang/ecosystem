@@ -1,0 +1,11 @@
+# Print the stand-ins of STUBS whose function names the other files do not define.
+# Usage: python3 -I stubs.py STUBS FILE...
+import sys, os
+sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[0])))
+from hmitems import items
+have = set()
+for f in sys.argv[2:]:
+    have |= set(k for k, _ in items(f))
+for k, lines in items(sys.argv[1]):
+    if k not in have:
+        sys.stdout.write(''.join(lines))

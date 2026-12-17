@@ -1,0 +1,18 @@
+# 06 Two named structures of the same shape: only the last one keeps its field names
+
+Input: `06-same-shape-structs.hmir`:
+
+    type @t.A = struct(X: u64, Y: u64)
+    type @t.B = struct(P: u64, Q: u64)
+    ... %x: u64 = field %a.X
+
+Command: `zerogo test 06-same-shape-structs.hmir`.
+Got: "06-same-shape-structs.hmir:7: a field name needs a named structure type with field names".
+With `Q: u32` (another shape) the test passes.
+
+Expected: each named type keeps its own field names (the coordinator says the name of a type is
+part of its identity, so A and B are different types).
+
+Found in softfloat: `@softfloat.Quotient = struct(Rest: u64, Q: u64)` and
+`@softfloat_test.Gen = struct(Rest: u64, Value: u64)`. Workaround: the division loop gives the
+significand directly, so the type Quotient is gone.

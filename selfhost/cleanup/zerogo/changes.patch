@@ -1,0 +1,2454 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 8fa6e2d..8f8ab86 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -11,16 +11,11 @@ jobs:
+     steps:
+       - uses: actions/checkout@v4
+ 
+-      - name: Setup Go (for differential verification vs go build)
++      - name: Setup Go (the programs are compared with go build)
+         uses: actions/setup-go@v5
+         with:
+           go-version: "1.27.5"
+ 
+-      - name: Setup Node.js (for Wasm32 WASI execution verification)
+-        uses: actions/setup-node@v4
+-        with:
+-          node-version: "22"
+-
+       - name: Checkout FinCore compiler
+         uses: actions/checkout@v4
+         with:
+@@ -39,7 +34,7 @@ jobs:
+           path: .cache
+           key: zerogo-go-stdlib-${{ hashFiles('go_stdlib.json') }}
+ 
+-      - name: Build ZeroGo and run unit tests
++      - name: Build ZeroGo and run the unit tests
+         run: |
+           set -euo pipefail
+           finc version
+@@ -48,319 +43,13 @@ jobs:
+           python3 -B scripts/audit_std.py
+           make test
+           ./bin/zerogo version
+-          ./bin/zerogo verify examples/fib.go
+-          ./bin/zerogo verify --json examples/fib.go | grep -q '"schema":"zerogo-cli-v1"'
+-          ./bin/zerogo check --json examples/fib.go | grep -q '"schema":"zerogo-cli-v1"'
+-          ./bin/zerogo audit --json examples/fib.go | grep -qE '"schema": ?"fmir-evidence-v1"'
+-          python3 -B scripts/receipt.py generate --zerogo ./bin/zerogo --compare-go --source examples/fib.go --output /tmp/fib_receipt_bin --receipt /tmp/fib_receipt.json
+-          python3 -B scripts/receipt.py verify /tmp/fib_receipt.json
+-          python3 -B scripts/fuzz_diff.py --count 40 --seed 42 --jobs 4
+-
+-      - name: Differential test all 14 real Go examples vs official Go 1.27.5 build
+-        run: |
+-          set -euo pipefail
+-          for ex in hello.go fib.go quicksort.go shapes bibop_cache.go linear_drop.go stdlib_demo.go upstream_stdlib.go closures_and_encoding.go iterators_and_crypto.go methods_panic_and_csv.go file_cli_and_verify.go net_crypto_and_gzip.go echo_server; do
+-            echo "=== Testing $ex ==="
+-            ./bin/zerogo build -v -o "/tmp/zg_$ex" "examples/$ex"
+-            if [ -f "examples/$ex/go.mod" ]; then
+-              (cd "examples/$ex" && go build -buildvcs=false -ldflags="-s -w" -o "/tmp/go_$ex" .)
+-            elif [ -d "examples/$ex" ]; then
+-              go build -buildvcs=false -ldflags="-s -w" -o "/tmp/go_$ex" examples/$ex/*.go
+-            else
+-              go build -buildvcs=false -ldflags="-s -w" -o "/tmp/go_$ex" "examples/$ex"
+-            fi
+-            diff -u <(ZEROGO_DEMO_ENV=fincore "/tmp/go_$ex" alpha beta) <(ZEROGO_DEMO_ENV=fincore "/tmp/zg_$ex" alpha beta)
+-            echo "$ex: EXACT MATCH!"
+-          done
+-
+-      - name: Run examples from the pinned Go standard library
+-        run: python3 -B scripts/check_std_examples.py
+-
+-      - name: Run ZeroGo tasks on FinCore std/fiber
+-        run: python3 -B scripts/check_shared_fiber.py --fincore .fincore
+-
+-      - name: Run Stage 5 ABI, tooling, independent corpus, steady-memory, and FinCore parity suite
+-        run: python3 -B scripts/check_stage5_corpus.py --fincore .fincore
+-
+-      - name: Compare standard library regression cases with Go
+-        run: |
+-          set -euo pipefail
+-          for source in testdata/*.go; do
+-            test=$(basename "$source" .go)
+-            go run "testdata/$test.go" > "/tmp/go_$test.txt"
+-            ./bin/zerogo build -o "/tmp/zg_$test" "testdata/$test.go"
+-            timeout 10 "/tmp/zg_$test" > "/tmp/zg_$test.txt"
+-            diff -u "/tmp/go_$test.txt" "/tmp/zg_$test.txt"
+-          done
+-
+-      - name: Initialize package variables once, in file name order
+-        run: |
+-          set -euo pipefail
+-          (cd testdata/split_init && go run .) > /tmp/go_split_init.txt
+-          ./bin/zerogo build -o /tmp/zg_split_init testdata/split_init
+-          /tmp/zg_split_init > /tmp/zg_split_init.txt
+-          diff -u /tmp/go_split_init.txt /tmp/zg_split_init.txt
+-
+-      - name: Keep every element of large literals; generic receivers and initializers
+-        run: |
+-          set -euo pipefail
+-          (cd testdata/large_syntax && go run .) > /tmp/go_large_syntax.txt
+-          ./bin/zerogo build -o /tmp/zg_large_syntax testdata/large_syntax
+-          /tmp/zg_large_syntax > /tmp/zg_large_syntax.txt
+-          diff -u /tmp/go_large_syntax.txt /tmp/zg_large_syntax.txt
+-
+-      - name: Resolve imports per file (two files import different packages named json)
+-        run: |
+-          set -euo pipefail
+-          (cd testdata/file_imports && go run .) > /tmp/go_file_imports.txt
+-          ./bin/zerogo build -o /tmp/zg_file_imports testdata/file_imports
+-          /tmp/zg_file_imports > /tmp/zg_file_imports.txt
+-          diff -u /tmp/go_file_imports.txt /tmp/zg_file_imports.txt
+-
+-      - name: Type identity and declaration order (aliases, interface literals, embedded interfaces, len constants)
+-        run: |
+-          set -euo pipefail
+-          (cd testdata/type_identity && go run .) > /tmp/go_type_identity.txt
+-          ./bin/zerogo build -o /tmp/zg_type_identity testdata/type_identity
+-          /tmp/zg_type_identity > /tmp/zg_type_identity.txt
+-          diff -u /tmp/go_type_identity.txt /tmp/zg_type_identity.txt
+ 
+-      - name: Verify standalone single-exe zerogo (no Go, no external files)
++      - name: Programs of testdata/s0 and testdata/hmir through High-MIR, compared with Go
+         run: |
+           set -euo pipefail
+-          cp bin/zerogo /tmp/zerogo_standalone
+-          cp examples/stdlib_demo.go /tmp/standalone_test.go
+-          (cd /tmp && env -i PATH=/usr/bin:/bin /tmp/zerogo_standalone build -v -o /tmp/zg_standalone_out /tmp/standalone_test.go)
+-          diff -u <("/tmp/go_stdlib_demo.go") <("/tmp/zg_standalone_out")
+-          echo "STANDALONE SINGLE-EXE: EXACT MATCH!"
++          python3 -B scripts/check_high.py
+ 
+-      - name: Verify strict --no-heap, Test A/B, audit consistency, and zerogo lint modes
++      - name: Random programs through High-MIR, compared with Go
+         run: |
+           set -euo pipefail
+-          for test in complex zero_heap_control region_reuse_stage0 region_early_exits stage3_ctor_bufio stage3_iface_writestring stage3_static_once_init stage3_reach_const; do
+-            ./bin/zerogo build --no-heap -o "/tmp/zg_nh_$test" "testdata/$test.go"
+-            timeout 10 "/tmp/zg_nh_$test" > "/tmp/zg_nh_$test.txt"
+-            diff -u "/tmp/go_$test.txt" "/tmp/zg_nh_$test.txt"
+-            ./bin/zerogo audit --json "testdata/$test.go" | grep -qE '"final_heap_ops": ?0'
+-            ./bin/zerogo audit --json "testdata/$test.go" | grep -qE '"errors": ?0'
+-          done
+-          # Stage 1 Test A & early-exits: real OpRegionAlloc with 0 residual OpAllocLinear.
+-          ./bin/zerogo audit --json testdata/region_reuse_stage0.go | grep -qE '"final_region_ops": ?1'
+-          ./bin/zerogo audit --json testdata/region_early_exits.go | grep -qE '"final_region_ops": ?1'
+-          # Negative soundness counterexamples: stay on heap and are rejected by strict --no-heap.
+-          ./bin/zerogo audit --json testdata/region_reuse_negative.go | grep -qE '"final_heap_ops": ?1'
+-          ./bin/zerogo audit --json testdata/region_reuse_negative.go | grep -qE '"final_region_ops": ?0'
+-          for neg in region_reuse_negative stage3_ctor_negative stage3_iface_negative stage3_static_once_negative stage3_panic_recover_negative stage3_reach_negative stage4_chan_lifetime_negative; do
+-            if ./bin/zerogo build --no-heap -o /tmp/zg_nh_fail "testdata/$neg.go" 2>/tmp/nh_err.txt; then
+-              echo "ERROR: expected --no-heap to reject testdata/$neg.go"
+-              exit 1
+-            fi
+-            grep -q "ZGO-E004" /tmp/nh_err.txt
+-          done
+-          # Test B: >256 args and >512 env vars must match Go 1.27.5 with zero truncation.
+-          ./bin/zerogo build -o /tmp/zg_args_b testdata/args_env_large.go
+-          python3 -c '
+-          import os, subprocess
+-          env = {f"ZGO_ENV_{i}": f"val_{i}" for i in range(600)}
+-          env["PATH"] = os.environ.get("PATH", "")
+-          env["HOME"] = os.environ.get("HOME", "")
+-          args = [str(i) for i in range(1, 301)]
+-          out_zgo = subprocess.check_output(["/tmp/zg_args_b"] + args, env=env, text=True)
+-          out_go = subprocess.check_output(["go", "run", "testdata/args_env_large.go"] + args, env=env, text=True)
+-          assert out_zgo == out_go, f"Test B mismatch:\n{out_zgo}\nvs\n{out_go}"
+-          '
+-          ./bin/zerogo lint --strict examples/shapes
+-          if ./bin/zerogo build --no-heap -o /tmp/zg_nh_fail examples/bibop_cache.go 2>/tmp/nh_err.txt; then
+-            echo "ERROR: expected --no-heap to reject examples/bibop_cache.go"
+-            exit 1
+-          fi
+-          grep -q "ZGO-E004" /tmp/nh_err.txt
+-          ./bin/zerogo lint examples/bibop_cache.go 2>&1 | tee /tmp/lint_out.txt
+-          grep -q "ZGO-W002" /tmp/lint_out.txt
+-          grep -q "ZGO-W003" /tmp/lint_out.txt
+-          ./bin/zerogo audit examples/shapes
+-          ./bin/zerogo audit examples/bibop_cache.go
+-          ./bin/zerogo audit examples/file_cli_and_verify.go | grep -qE "inferred-typestate-pairs=[2-9]"
+-          ./bin/zerogo audit examples/file_cli_and_verify.go | grep -qE "inferred-linear-res=[1-9]"
+-          ./bin/zerogo audit examples/net_crypto_and_gzip.go | grep -qE "inferred-linear-res=[1-9]"
+-          ./bin/zerogo audit examples/net_crypto_and_gzip.go | grep -q "vrange-bce="
+-          ./bin/zerogo audit examples/echo_server | grep -q "syscall-contracts="
+-          # Verify go.mod multi-package resolution + recursive zerogo lint ./...
+-          mkdir -p /tmp/zg_ci_mod/internal/calc /tmp/zg_ci_mod/cmd/app
+-          printf 'module ci.local/app\n\ngo 1.27\n' > /tmp/zg_ci_mod/go.mod
+-          printf 'package calc\nfunc Add(a, b int) int { return a + b }\n' > /tmp/zg_ci_mod/internal/calc/calc.go
+-          printf 'package main\nimport ("ci.local/app/internal/calc"; "fmt")\nfunc main() { fmt.Println(calc.Add(20, 22)) }\n' > /tmp/zg_ci_mod/cmd/app/main.go
+-          ./bin/zerogo lint --strict /tmp/zg_ci_mod/...
+-          ./bin/zerogo build --no-heap -o /tmp/zg_ci_app /tmp/zg_ci_mod/cmd/app
+-          test "$(/tmp/zg_ci_app)" = "42"
+-
+-      - name: Verify all 8 zero-toolchain targets via universal fMIR + fCodegen
+-        run: |
+-          set -euo pipefail
+-          # Pure zero-heap Go kernel for targets without heap runtime
+-          printf 'package main\nfunc sumTo(n int) int { s := 0; for i := 1; i <= n; i++ { s += i }; return s }\nfunc main() { _ = sumTo(10) }\n' > /tmp/zg_pure_sum.go
+-          # 1. Windows x86-64 PE32+ (zero-heap + physical region arena)
+-          ./bin/zerogo build --target=windows-amd64 --no-heap -v -o /tmp/zg_zhc.exe testdata/zero_heap_control.go
+-          file /tmp/zg_zhc.exe | grep -q "PE32+"
+-          ./bin/zerogo build --target=windows-amd64 --no-heap -v -o /tmp/zg_reg.exe testdata/region_reuse_stage0.go
+-          file /tmp/zg_reg.exe | grep -q "PE32+"
+-          # 2. Linux AArch64 ELF64
+-          ./bin/zerogo build --target=linux-arm64 --no-heap -v -o /tmp/zg_sum_arm64 /tmp/zg_pure_sum.go
+-          file /tmp/zg_sum_arm64 | grep -q "ARM aarch64"
+-          # 3. Linux RISC-V 64 ELF64
+-          ./bin/zerogo build --target=linux-riscv64 --no-heap -v -o /tmp/zg_sum_rv64 /tmp/zg_pure_sum.go
+-          file /tmp/zg_sum_rv64 | grep -q "RISC-V"
+-          # 4. WebAssembly 1.0 (.wasm) + execute pure Go AND physical region reuse (600KB in 256KB arena) in Node.js V8
+-          ./bin/zerogo build --target=wasm32 --no-heap -v -o /tmp/zg_wasm_sum.wasm /tmp/zg_pure_sum.go
+-          printf 'package main\nfunc sumRegion(n int) int { s := 0; for i := 0; i < n; i++ { b := make([]int, 150); b[0] = i; b[149] = i * 2; s += b[0] + b[149] }; return s }\nfunc main() { _ = sumRegion(10) }\n' > /tmp/zg_wasm_reg.go
+-          ./bin/zerogo build --target=wasm32 --no-heap -v -o /tmp/zg_wasm_reg.wasm /tmp/zg_wasm_reg.go
+-          node -e '
+-            const fs = require("fs");
+-            const mod = new WebAssembly.Module(fs.readFileSync("/tmp/zg_wasm_sum.wasm"));
+-            const inst = new WebAssembly.Instance(mod, {});
+-            const got = inst.exports.sumTo(10n);
+-            if (got !== 55n) { throw new Error("expected 55n, got " + got); }
+-            const rmod = new WebAssembly.Module(fs.readFileSync("/tmp/zg_wasm_reg.wasm"));
+-            const rinst = new WebAssembly.Instance(rmod, {});
+-            const rgot = rinst.exports.sumRegion(500n);
+-            if (rgot !== 374250n) { throw new Error("expected 374250n, got " + rgot); }
+-            console.log("Wasm32 sumTo(10) =", got.toString(), "sumRegion(500) =", rgot.toString());
+-          '
+-          # 5. RP2040 ARMv6-M Thumb-16 UF2
+-          ./bin/zerogo build --target=rp2040 --no-heap -v -o /tmp/pico_blink.uf2 examples/rp2040_blink.go
+-          test -s /tmp/pico_blink.uf2
+-          # 6. AVR ATmega32U4 Intel HEX
+-          ./bin/zerogo build --target=avr --no-heap -v -o /tmp/micro_blink.hex examples/avr_blink.go
+-          grep -q "^:00000001FF$" /tmp/micro_blink.hex
+-          # 7. WebGPU WGSL compute shader
+-          ./bin/zerogo build --target=wgsl -v -o /tmp/zg_fib.wgsl examples/fib.go
+-          grep -q "fn fib" /tmp/zg_fib.wgsl
+-
+-      - name: Verify per-target build profiles and excluded packages
+-        run: |
+-          set -euo pipefail
+-          # unix-only package builds on linux-amd64, but is excluded on avr, rp2040 and wasm32
+-          ./bin/zerogo build --no-heap -o /tmp/zg_tp_unix testdata/target_profiles/use_unix
+-          /tmp/zg_tp_unix
+-          for tgt in avr rp2040 wasm32; do
+-            if ./bin/zerogo build --target="$tgt" --no-heap -o "/tmp/zg_tp_unix_$tgt" testdata/target_profiles/use_unix 2>/tmp/tp_err.txt; then
+-              echo "ERROR: expected unixonly to be excluded on --target=$tgt"
+-              exit 1
+-            fi
+-            grep -q "build constraints exclude all Go files" /tmp/tp_err.txt
+-          done
+-          # Per-target file selection + runtime.GOOS/GOARCH across all 6 std profiles
+-          ./bin/zerogo build --no-heap -o /tmp/zg_tp_linux_amd64 testdata/target_profiles/select_target
+-          /tmp/zg_tp_linux_amd64
+-          ./bin/zerogo build --target=linux-arm64 --no-heap -o /tmp/zg_tp_linux_arm64 testdata/target_profiles/select_target
+-          file /tmp/zg_tp_linux_arm64 | grep -q "ARM aarch64"
+-          ./bin/zerogo build --target=linux-riscv64 --no-heap -o /tmp/zg_tp_linux_rv64 testdata/target_profiles/select_target
+-          file /tmp/zg_tp_linux_rv64 | grep -q "RISC-V"
+-          ./bin/zerogo build --target=rp2040 --no-heap -o /tmp/zg_tp_rp2040.uf2 testdata/target_profiles/select_target
+-          test -s /tmp/zg_tp_rp2040.uf2
+-          ./bin/zerogo build --target=avr --no-heap -o /tmp/zg_tp_avr.hex testdata/target_profiles/select_target
+-          grep -q "^:00000001FF$" /tmp/zg_tp_avr.hex
+-          ./bin/zerogo build --target=wasm32 --no-heap -o /tmp/zg_tp_wasm.wasm testdata/target_profiles/select_target
+-          node -e '
+-            const fs = require("fs");
+-            const mod = new WebAssembly.Module(fs.readFileSync("/tmp/zg_tp_wasm.wasm"));
+-            const inst = new WebAssembly.Instance(mod, {});
+-            const got = inst.exports.selected();
+-            if (got !== 104n) { throw new Error("expected 104n (wasip1/wasm), got " + got); }
+-            console.log("Wasm32 target profile selected() =", got.toString());
+-          '
+-
+-      - name: Cross-compile Windows x86-64 PE32+ binaries & zerogo.exe for native Windows verification
+-        run: |
+-          set -euo pipefail
+-          mkdir -p win-dist
+-          finc build --target=windows_amd64 -o win-dist/zerogo.exe .
+-          for src in \
+-            examples/hello.go \
+-            examples/fib.go \
+-            examples/quicksort.go \
+-            examples/shapes \
+-            examples/bibop_cache.go \
+-            examples/linear_drop.go \
+-            examples/stdlib_demo.go \
+-            testdata/region_reuse_stage0.go \
+-            testdata/stage3_ctor_bufio.go \
+-            testdata/stage3_iface_writestring.go \
+-            testdata/stage5_abi_semantics.go \
+-            testdata/corpus/expr_parser.go \
+-            testdata/corpus/graph_cache.go \
+-            testdata/corpus/holdout_zeroheap_hash.go; do
+-            name=$(basename "$src" .go)
+-            ./bin/zerogo build --target=windows-amd64 -o "win-dist/${name}.exe" "$src"
+-            file "win-dist/${name}.exe" | grep -q "PE32+"
+-          done
+-
+-      - name: Upload Windows PE32+ binaries
+-        uses: actions/upload-artifact@v4
+-        with:
+-          name: windows-pe32-bins
+-          path: win-dist/
+-          retention-days: 1
+-
+-  windows-pe32-verify:
+-    runs-on: windows-latest
+-    needs: build-and-test
+-    steps:
+-      - uses: actions/checkout@v4
+-
+-      - name: Setup Go 1.27.5 on Windows
+-        uses: actions/setup-go@v5
+-        with:
+-          go-version: "1.27.5"
+-
+-      - name: Download Windows PE32+ binaries
+-        uses: actions/download-artifact@v4
+-        with:
+-          name: windows-pe32-bins
+-          path: win-dist
+-
+-      - name: Execute all 14 ZeroGo PE32+ .exe binaries natively on Windows x64 vs Go 1.27.5
+-        shell: python
+-        run: |
+-          import subprocess, sys
+-          from pathlib import Path
+-
+-          cases = [
+-              "examples/hello.go",
+-              "examples/fib.go",
+-              "examples/quicksort.go",
+-              "examples/shapes",
+-              "examples/bibop_cache.go",
+-              "examples/linear_drop.go",
+-              "examples/stdlib_demo.go",
+-              "testdata/region_reuse_stage0.go",
+-              "testdata/stage3_ctor_bufio.go",
+-              "testdata/stage3_iface_writestring.go",
+-              "testdata/stage5_abi_semantics.go",
+-              "testdata/corpus/expr_parser.go",
+-              "testdata/corpus/graph_cache.go",
+-              "testdata/corpus/holdout_zeroheap_hash.go",
+-          ]
+-          for src in cases:
+-              name = Path(src).stem
+-              exe = Path("win-dist") / f"{name}.exe"
+-              go_cmd = (["go", "run"] + sorted(str(p) for p in Path(src).glob("*.go"))) if Path(src).is_dir() else ["go", "run", src]
+-              r_go = subprocess.run(go_cmd, capture_output=True, text=True, timeout=60, check=True)
+-              r_zg = subprocess.run([str(exe)], capture_output=True, text=True, timeout=20, check=True)
+-              out_go = (r_go.stdout + r_go.stderr).replace("\r\n", "\n")
+-              out_zg = (r_zg.stdout + r_zg.stderr).replace("\r\n", "\n")
+-              if out_go != out_zg:
+-                  print(f"MISMATCH on {src}:\nGO:\n{out_go!r}\nZG:\n{out_zg!r}", file=sys.stderr)
+-                  sys.exit(1)
+-              print(f"PASS Windows x64 PE32+: {src} ({exe.stat().st_size} B) == Go 1.27.5")
+-
+-          # Also verify standalone zerogo.exe running natively on Windows x64!
+-          r_ver = subprocess.run(["win-dist/zerogo.exe", "version"], capture_output=True, text=True, timeout=20, check=True)
+-          print("Native zerogo.exe:", r_ver.stdout.strip())
+-          subprocess.run(["win-dist/zerogo.exe", "build", "--target=windows-amd64", "-o", "win-dist/self_hello.exe", "examples/hello.go"], check=True, timeout=60)
+-          r_self = subprocess.run(["win-dist/self_hello.exe"], capture_output=True, text=True, timeout=15, check=True)
+-          assert "Hello from ZeroGo!" in r_self.stdout, f"Unexpected self_hello output: {r_self.stdout!r}"
+-          subprocess.run(["win-dist/zerogo.exe", "build", "--target=windows-amd64", "--no-heap", "-o", "win-dist/self_reg.exe", "testdata/region_reuse_stage0.go"], check=True, timeout=60)
+-          r_reg = subprocess.run(["win-dist/self_reg.exe"], capture_output=True, text=True, timeout=15, check=True)
+-          assert r_reg.stdout.strip() != "", "Unexpected empty output from self_reg.exe"
+-          print("PASS Native Windows zerogo.exe self-hosted build (hello.go + --no-heap region_reuse) + execution!")
++          python3 -B scripts/fuzz_high.py --count 60 --seed 5000
+diff --git a/Makefile b/Makefile
+index 07776e6..7afdbc5 100644
+--- a/Makefile
++++ b/Makefile
+@@ -1,6 +1,6 @@
+ FINC ?= $(shell if [ -x /home/rossen/dev/fincore-lang/fincore/bin/finc ]; then echo /home/rossen/dev/fincore-lang/fincore/bin/finc; elif [ -x /home/rossen/dev/fincore-lang/finc/bin/finc ]; then echo /home/rossen/dev/fincore-lang/finc/bin/finc; else echo finc; fi)
+ 
+-.PHONY: all build test high clean demo
++.PHONY: all build test high clean
+ 
+ all: build
+ 
+@@ -14,7 +14,6 @@ test:
+ 	$(FINC) test -v ./golex
+ 	$(FINC) test -v ./goast
+ 	$(FINC) test -v ./gotype
+-	$(FINC) test -v ./golower
+ 	$(FINC) test -v ./gostd
+ 	$(FINC) test -v ./gohigh
+ 
+@@ -23,14 +22,5 @@ high: build
+ 	python3 scripts/check_high.py
+ 	python3 scripts/fuzz_high.py --count 60 --seed 5000
+ 
+-demo: build
+-	./bin/zerogo build -g -o /tmp/zerogo_hello examples/hello.go
+-	/tmp/zerogo_hello
+-	./bin/zerogo build -g -o /tmp/zerogo_fib examples/fib.go
+-	/tmp/zerogo_fib
+-	./bin/zerogo build -g -o /tmp/zerogo_qsort examples/quicksort.go
+-	/tmp/zerogo_qsort
+-	./bin/zerogo audit examples/quicksort.go
+-
+ clean:
+ 	rm -rf bin
+diff --git a/main.fc b/main.fc
+index ec57ab9..5a23cbd 100644
+--- a/main.fc
++++ b/main.fc
+@@ -1,11 +1,6 @@
+ // zerogo — Zero-GC, zero-external-toolchain native Go compiler written in FinCore.
+ //
+-// Usage:
+-//   zerogo build [-g] [-v] [-o <out>] <file.go|pkg-dir>
+-//   zerogo verify <file.go|pkg-dir>
+-//   zerogo lint <file.go|pkg-dir|./...>
+-//   zerogo audit [--json] <file.go|pkg-dir>
+-//   zerogo version
++// Usage: see printUsage. The only path is Go -> High-MIR -> machine code.
+ package main with Stdio, FS, Env, Syscall, Exit, Clock, Guarded, Exec
+ 
+ import (
+@@ -14,7 +9,6 @@ import (
+ 	"github.com/fincore-lang/zerogo/golex"
+ 	"github.com/fincore-lang/zerogo/goast"
+ 	"github.com/fincore-lang/zerogo/gotype"
+-	"github.com/fincore-lang/zerogo/golower"
+ 	"github.com/fincore-lang/zerogo/gostd"
+ 	"github.com/fincore-lang/zerogo/gohigh"
+ 	"github.com/fincore-lang/fcodegen/chain"
+@@ -22,17 +16,7 @@ import (
+ 	"github.com/fincore-lang/fcodegen/profile"
+ 	"github.com/fincore-lang/fmir/highmir"
+ 	"github.com/fincore-lang/fmir/ir"
+-	"github.com/fincore-lang/fsolve/bv"
+-	"github.com/fincore-lang/fverify/verify"
+ 	"github.com/fincore-lang/fverify/highverify"
+-	"github.com/fincore-lang/fcodegen/opt"
+-	"github.com/fincore-lang/fcodegen/backend/x64"
+-	"github.com/fincore-lang/fcodegen/backend/aarch64"
+-	"github.com/fincore-lang/fcodegen/backend/riscv64"
+-	"github.com/fincore-lang/fcodegen/backend/wasm"
+-	"github.com/fincore-lang/fcodegen/backend/rp2040"
+-	"github.com/fincore-lang/fcodegen/backend/avr"
+-	"github.com/fincore-lang/fcodegen/backend/wgsl"
+ )
+ 
+ const Version = "0.33.0"
+@@ -45,12 +29,6 @@ type Compiler struct {
+ 	Toks            golex.TokenStream
+ 	Tree            goast.Tree
+ 	Env             gotype.TypeEnv
+-	Lower           golower.LowerState
+-	FMIR            ir.Module
+-	FAnd            verify.AndersenState
+-	FSum            verify.SummaryState
+-	FVR             verify.VRangeState
+-	FOpt            opt.OptState
+ 	GoMod           GoModState
+ 	ReadBuf         [1048576]byte
+ 	DirBuf          [65536]byte
+@@ -70,21 +48,8 @@ type Compiler struct {
+ 	AsmGoBuf        [131072]byte // generated Go file for a package with assembly
+ 	AllErrors       bool
+ 	UseColor        bool
+-	JsonMode        bool
+-	NoHeapLocal     bool
+-	HighPath        bool // Go -> High-MIR; golower and the helpers it needs are not used
+ 	TestRun         bool // zerogo test: the text of High-MIR gets a main that calls its tests
+ 	TestCount       usize
+-	StrictAll       bool
+-	BuiltBytes      usize
+-	TVProven        u32
+-	TVChecked       u32
+-	TVFailed        u32
+-	TVEmitted       u32    // code sites that passed through the encoding and behavior checks
+-	TVCertified     bool
+-	TVReason        u8     // x64.TV*: why there is no certificate
+-	PhaseMs         [9]u64 // 0=load, 1=check, 2=lower, 3=val, 4=analyze, 5=opt, 6=final, 7=tv, 8=codegen
+-	AnSubMs         [8]u64 // 0=andersen, 1=linear, 2=prog/sys, 3=vrange, 4=summaries, 5=promo, 6=regions, 7=audit
+ }
+ 
+ func bufAppendStr(dst []byte, pos usize, s string) usize {
+@@ -322,7 +287,7 @@ func (c *Compiler) printOneDiag(idx u32) with Stdio {
+ 
+ func (c *Compiler) printDiags() with Stdio {
+ 	_ = c.reportPoolOverflow()
+-	if c.JsonMode || c.Pool.DiagCount == 0 {
++	if c.Pool.DiagCount == 0 {
+ 		return
+ 	}
+ 	limit := c.Pool.DiagCount
+@@ -387,25 +352,6 @@ func (c *Compiler) printDiags() with Stdio {
+ 	}
+ }
+ 
+-func formatCaps(mask u32, dst []byte) usize {
+-	if mask == gotype.CapPure {
+-		return copy(dst, const []byte("Pure"))
+-	}
+-	p := usize(0)
+-	if (mask & gotype.CapStdio) != 0 { p += copy(dst[p:], const []byte("Stdio ")) }
+-	if (mask & gotype.CapFS) != 0 { p += copy(dst[p:], const []byte("FS ")) }
+-	if (mask & gotype.CapNet) != 0 { p += copy(dst[p:], const []byte("Net ")) }
+-	if (mask & gotype.CapExec) != 0 { p += copy(dst[p:], const []byte("Exec ")) }
+-	if (mask & gotype.CapUnsafe) != 0 { p += copy(dst[p:], const []byte("Unsafe ")) }
+-	if (mask & gotype.CapReflect) != 0 { p += copy(dst[p:], const []byte("Reflect ")) }
+-	if (mask & gotype.CapTime) != 0 { p += copy(dst[p:], const []byte("Time ")) }
+-	if (mask & gotype.CapConcur) != 0 { p += copy(dst[p:], const []byte("Concur ")) }
+-	if p > 0 && dst[p-1] == ' ' {
+-		p--
+-	}
+-	return p
+-}
+-
+ func endsWith(b const []byte, suf string) bool {
+ 	sb := const []byte(suf)
+ 	if len(b) < len(sb) {
+@@ -785,17 +731,6 @@ func (c *Compiler) reportPoolOverflow() bool with Stdio {
+ 	return false
+ }
+ 
+-func (c *Compiler) printFMIRDiags() with Stdio {
+-	for di := u32(0); di < c.FMIR.Strings.DiagCount; di++ {
+-		d := c.FMIR.Strings.Diags[di]
+-		region msg {
+-			_ = Stdio.WriteStderr(msg.Fmt("%s:%d: ", string(c.Pool.FilePath(d.FileID)), d.Line))
+-		}
+-		_ = Stdio.WriteStderr(c.FMIR.Strings.DiagBuf[d.MsgOff : d.MsgOff+d.MsgLen])
+-		_ = Stdio.WriteStderr(const []byte("\n"))
+-	}
+-}
+-
+ // listingLess reports whether entry a sorts before entry b (bytewise, like Go's file order).
+ func listingLess(a const []byte, b const []byte) bool {
+ 	n := len(a)
+@@ -861,13 +796,11 @@ func (c *Compiler) sortListing(buf []byte, n usize) {
+ }
+ 
+ func (c *Compiler) loadAndCheck(path string, layout ir.TargetLayout, noHeap bool, entryOnce bool, nativeAtomics bool) bool with Stdio, FS, Env, Clock {
+-	t0 := Clock.Now()
+ 	c.Pool.Reset()
+ 	c.Pool.EachDiag = c.AllErrors
+ 	c.Tree.Reset()
+ 	c.Env.Reset()
+-	c.Env.FuncSize = 16
+-	if c.HighPath { c.Env.FuncSize = 8 } // a function value is the address of a funcval
++	c.Env.FuncSize = 8 // a function value is the address of a funcval
+ 	c.FileRootCnt = 0
+ 	c.UserRootCnt = 0
+ 	c.PkgSpecCnt = 0
+@@ -925,48 +858,15 @@ func (c *Compiler) loadAndCheck(path string, layout ir.TargetLayout, noHeap bool
+ 		}
+ 	}
+ 
+-	// Auto-load internal/zfiber if any parsed AST uses `go`, `chan`, `<-`, or `select`
+-	needsFiber := false
+-	for ni := u32(1); ni < c.Tree.NodeCount; ni++ {
+-		k := c.Tree.Nodes[ni].Kind
+-		if c.HighPath { break }
+-		if k == goast.NKGo || k == goast.NKTypeChan || k == goast.NKSend || k == goast.NKSelect {
+-			needsFiber = true
+-			break
+-		}
+-	}
+-	if needsFiber {
+-		if !c.loadImportPkg(c.Pool.InternStr("internal/zfiber"), 0) {
+-			return false
+-		}
+-	}
+-
+-	if c.HighPath && !c.loadImportPkg(c.Pool.InternStr("internal/zrun"), 0) { return false }
++	if !c.loadImportPkg(c.Pool.InternStr("internal/zrun"), 0) { return false }
+ 
+ 	// The text of a float in print, println and panic.
+ 	for ni := u32(1); ni < c.Tree.NodeCount; ni++ {
+ 		nd := c.Tree.Nodes[ni]
+ 		if nd.Kind != goast.NKIdent { continue }
+ 		name := c.Pool.StrSlice(nd.Name)
+-		if gopool.BytesEqStr(name, "print") || gopool.BytesEqStr(name, "println") || (c.HighPath && gopool.BytesEqStr(name, "panic")) {
+-			text := "strconv"
+-			if c.HighPath { text = "internal/strconv" }
+-			if !c.loadImportPkg(c.Pool.InternStr(text), 0) {
+-				return false
+-			}
+-			break
+-		}
+-	}
+-
+-	// Resolve the Go runtime helpers for complex division, runtime panics, or `//go:linkname` hooks.
+-	for ni := u32(1); ni < c.Tree.NodeCount && !c.HighPath; ni++ {
+-		nd := c.Tree.Nodes[ni]
+-		if (nd.Kind == goast.NKBinary && (nd.Op == golex.TokSlash || nd.Op == golex.TokPercent)) ||
+-			(nd.Kind == goast.NKAssign && (nd.Op == golex.TokSlashEq || nd.Op == golex.TokPercentEq)) ||
+-			(nd.Kind == goast.NKFuncDecl && nd.C == 0) ||
+-			nd.Kind == goast.NKTypeArray || nd.Kind == goast.NKTypePtr ||
+-			(nd.Kind == goast.NKIdent && (gopool.BytesEqStr(c.Pool.StrSlice(nd.Name), "make") || gopool.BytesEqStr(c.Pool.StrSlice(nd.Name), "recover"))) {
+-			if !c.loadImportPkg(c.Pool.InternStr("runtime"), 0) {
++		if gopool.BytesEqStr(name, "print") || gopool.BytesEqStr(name, "println") || gopool.BytesEqStr(name, "panic") {
++			if !c.loadImportPkg(c.Pool.InternStr("internal/strconv"), 0) {
+ 				return false
+ 			}
+ 			break
+@@ -998,11 +898,7 @@ func (c *Compiler) loadAndCheck(path string, layout ir.TargetLayout, noHeap bool
+ 	if c.reportPoolOverflow() {
+ 		return false
+ 	}
+-	t1 := Clock.Now()
+-	c.PhaseMs[0] = (t1 - t0) / 1000000
+ 	gotype.CheckPackages(&c.Pool, &c.Tree, &c.Env, c.FileRoots[:c.FileRootCnt], c.PkgSpecs[:c.PkgSpecCnt])
+-	t2 := Clock.Now()
+-	c.PhaseMs[1] = (t2 - t1) / 1000000
+ 	if c.reportEnvOverflow() || c.reportPoolOverflow() {
+ 		return false
+ 	}
+@@ -1010,546 +906,6 @@ func (c *Compiler) loadAndCheck(path string, layout ir.TargetLayout, noHeap bool
+ 		c.printDiags()
+ 		return false
+ 	}
+-	if c.HighPath { return true }
+-	opts := golower.LowerOpts{NoHeap: noHeap, NoHeapLocal: c.NoHeapLocal, StrictAll: c.StrictAll, PruneDead: true, ProcessEntryOnce: entryOnce, NativeAtomics: nativeAtomics, StaticDataRelocs: nativeAtomics}
+-	if !golower.LowerPackage(&c.Pool, &c.Tree, &c.Env, &c.FMIR, &c.Lower, c.FileRoots[:c.FileRootCnt], path, layout, opts) {
+-		golower.FlushLowerErrors(&c.Pool, &c.Lower)
+-		if c.Pool.HasErrors() {
+-			c.printDiags()
+-			return false
+-		}
+-		_ = Stdio.WriteStderr(const []byte("zerogo: fMIR lowering failed\n"))
+-		return false
+-	}
+-	if c.reportPoolOverflow() {
+-		return false
+-	}
+-	t3 := Clock.Now()
+-	c.PhaseMs[2] = (t3 - t2) / 1000000
+-	c.Env.NoteNodes(c.Tree.NodeCount)
+-	vr := ir.ValidateModule(&c.FMIR)
+-	t4 := Clock.Now()
+-	c.PhaseMs[3] = (t4 - t3) / 1000000
+-	if !vr.OK {
+-		c.printFMIRDiags()
+-		_ = Stdio.WriteStderr(const []byte("zerogo: fMIR trusted kernel validation failed\n"))
+-		return false
+-	}
+-	preOpts := opts
+-	preOpts.NoHeap = false
+-	for s := u32(0); s < 8; s++ {
+-		ts0 := Clock.Now()
+-		golower.AnalyzeFMIRStep(s, &c.Pool, &c.Env, &c.FMIR, &c.Lower, &c.FAnd, &c.FSum, &c.FVR, preOpts)
+-		c.AnSubMs[s] = (Clock.Now() - ts0) / 1000000
+-	}
+-	golower.LintAST(&c.Pool, &c.Tree, &c.Env, &c.Lower, c.FileRoots[:c.FileRootCnt])
+-	t5 := Clock.Now()
+-	c.PhaseMs[4] = (t5 - t4) / 1000000
+-	if c.Pool.HasErrors() {
+-		c.printDiags()
+-		return false
+-	}
+-	// The analysis steps write into the module (sizing patches, promotions). The
+-	// constant table must still be interned correctly before the optimizer folds it.
+-	if c.FMIR.ConstOverflow() || !c.FMIR.ConstTableConsistent() {
+-		_ = Stdio.WriteStderr(const []byte("zerogo: fMIR constant table changed or full after analysis (internal compiler error)\n"))
+-		return false
+-	}
+-	opt.OptimizeModule(&c.FMIR, &c.FOpt)
+-	t6 := Clock.Now()
+-	c.PhaseMs[5] = (t6 - t5) / 1000000
+-	if !golower.FinalizeAndVerifyFinalIR(&c.Pool, &c.FMIR, &c.Lower, &c.FAnd, &c.FVR, opts) {
+-		if c.Pool.HasErrors() {
+-			c.printDiags()
+-		} else {
+-			c.printFMIRDiags()
+-			_ = Stdio.WriteStderr(const []byte("zerogo: post-opt fMIR trusted kernel validation failed\n"))
+-		}
+-		return false
+-	}
+-	c.PhaseMs[6] = (Clock.Now() - t6) / 1000000
+-	return true
+-}
+-
+-func (c const *Compiler) effectiveStrictWarns() u32 {
+-	if c.StrictAll {
+-		return c.Pool.TotalWarns
+-	}
+-	cnt := u32(0)
+-	for i := u32(0); i < c.Pool.DiagCount; i++ {
+-		d := c.Pool.Diags[i]
+-		if d.IsWarn && c.Pool.IsLocalFile(d.FileID) {
+-			cnt++
+-		}
+-	}
+-	return cnt
+-}
+-
+-func (c *Compiler) runLintOne(path string, noHeap bool, strict bool) bool with Stdio, FS, Env, Clock {
+-	if !c.loadAndCheck(path, ir.LayoutX64(), noHeap, true, x64.NativeAtomics) {
+-		return false
+-	}
+-	// Print any actionable warnings ([ZGO-W001..W015]) in compiler-standard format!
+-	warnCnt := c.effectiveStrictWarns()
+-	if c.Pool.TotalWarns > 0 {
+-		c.printDiags()
+-	}
+-	if !c.JsonMode {
+-		region msg {
+-			_ = Stdio.WriteStdout(msg.Fmt(
+-				"zerogo lint: %s — 0 errors, %d warning(s) (Tier0=%d Tier1=%d Linear=%d RC=%d Cycle=%d)\n",
+-				path, warnCnt, c.Lower.Tier0Count, c.Lower.Tier1Count, c.Lower.Tier2LinearCount,
+-				c.Lower.Tier2RCCount, c.Lower.Tier3CycleCount))
+-		}
+-	}
+-	if strict && warnCnt > 0 {
+-		if !c.JsonMode {
+-			region smsg {
+-				_ = Stdio.WriteStderr(smsg.Fmt("error: --strict: failing due to %d warning(s)\n", warnCnt))
+-			}
+-		}
+-		return false
+-	}
+-	return true
+-}
+-
+-func (c *Compiler) runLint(path string, noHeap bool, strict bool) bool with Stdio, FS, Env, Clock {
+-	pb := const []byte(path)
+-	if gopool.BytesEqStr(pb, "...") || endsWith(pb, "/...") {
+-		base := "."
+-		if len(pb) > 4 && endsWith(pb, "/...") {
+-			base = string(pb[:len(pb)-4])
+-		}
+-		failed := u32(0)
+-		foundAny := false
+-		region walk {
+-			w := walk.Alloc[PkgWalker]()
+-			cnt := w.CollectRecursivePkgDirs(base)
+-			if cnt == 0 {
+-				_ = Stdio.WriteStderr(walk.Fmt("zerogo lint: no Go packages found under '%s'\n", base))
+-			} else {
+-				foundAny = true
+-				for i := usize(0); i < cnt; i++ {
+-					dir := string(w.Dirs[i][:w.DirLen[i]])
+-					if !c.runLintOne(dir, noHeap, strict) {
+-						failed++
+-					}
+-				}
+-				_ = Stdio.WriteStdout(walk.Fmt("zerogo lint: checked %d package(s), %d failed\n", cnt, failed))
+-			}
+-		}
+-		return foundAny && failed == 0
+-	}
+-	return c.runLintOne(path, noHeap, strict)
+-}
+-
+-func (c *Compiler) runAudit(path string, noHeap bool) bool with Stdio, FS, Env, Clock {
+-	if !c.loadAndCheck(path, ir.LayoutX64(), noHeap, true, x64.NativeAtomics) {
+-		return false
+-	}
+-	var capBuf [128]byte
+-	region msg {
+-		_ = Stdio.WriteStdout(msg.Fmt("=== ZeroGo Static Audit: %s (%d file(s)) ===\n", path, c.FileRootCnt))
+-		cn := formatCaps(c.Env.PkgCapMask, capBuf[:])
+-		_ = Stdio.WriteStdout(msg.Fmt("Package capabilities: [%s]\n", string(capBuf[:cn])))
+-	}
+-
+-	_ = Stdio.WriteStdout(const []byte("\nInferred Function Capabilities:\n"))
+-	for i := u32(1); i < c.Env.SymCount; i++ {
+-		s := c.Env.Syms[i]
+-		if s.Kind == gotype.SymFunc {
+-			fc := formatCaps(s.CapMask, capBuf[:])
+-			region msg {
+-				_ = Stdio.WriteStdout(msg.Fmt("  func %-20s -> [%s]\n", string(c.Pool.StrSlice(s.Name)), string(capBuf[:fc])))
+-			}
+-		}
+-	}
+-
+-	_ = Stdio.WriteStdout(const []byte("\nWhole-Program Interface Devirtualization:\n"))
+-	ifaceFound := false
+-	for i := u32(1); i < c.Env.SymCount; i++ {
+-		s := c.Env.Syms[i]
+-		if s.Kind == gotype.SymType && s.DeclNode != 0 && c.Env.IsIface(s.TypeID) {
+-			ifaceFound = true
+-			var impls [32]u32
+-			cnt := c.Env.GetIfaceImpls(s.TypeID, impls[:])
+-			region msg {
+-				if cnt == 0 {
+-					_ = Stdio.WriteStdout(msg.Fmt("  interface %-15s -> UNUSED (0 concrete impls)\n", string(c.Pool.StrSlice(s.Name))))
+-				} else if cnt == 1 {
+-					var tb [64]byte
+-					tl := c.Env.FormatType(&c.Pool, impls[0], tb[:])
+-					_ = Stdio.WriteStdout(msg.Fmt(
+-						"  interface %-15s -> DEVIRTUALIZED (monomorphic: %s -> direct static call, 0 vtable)\n",
+-						string(c.Pool.StrSlice(s.Name)), string(tb[:tl])))
+-				} else {
+-					_ = Stdio.WriteStdout(msg.Fmt(
+-						"  interface %-15s -> POLYMORPHIC (%d concrete impls -> inline type-ID dispatch, 0 vtable)\n",
+-						string(c.Pool.StrSlice(s.Name)), cnt))
+-				}
+-			}
+-		}
+-	}
+-	if !ifaceFound {
+-		_ = Stdio.WriteStdout(const []byte("  (none)\n"))
+-	}
+-
+-	_ = Stdio.WriteStdout(const []byte("\nStatic Type Acyclicity Proofs (Datalog Type-Graph SCC):\n"))
+-	for i := u32(1); i < c.Env.SymCount; i++ {
+-		s := c.Env.Syms[i]
+-		if s.Kind == gotype.SymType && s.DeclNode != 0 && !c.Env.IsIface(s.TypeID) {
+-			cyc := "ACYCLIC (zero cycle-collector overhead)"
+-			if c.Env.IsCyclicType(s.TypeID) {
+-				cyc = "CYCLIC  (requires Tier-1 region or Tier-3 local ORC)"
+-			}
+-			region msg {
+-				_ = Stdio.WriteStdout(msg.Fmt("  type %-20s -> %s\n", string(c.Pool.StrSlice(s.Name)), cyc))
+-			}
+-		}
+-	}
+-
+-	_ = Stdio.WriteStdout(const []byte("\n5-Tier Zero-GC Memory Classification (fMIR + Andersen + Inferred Linearity):\n"))
+-	for ai := u32(1); ai < c.FMIR.AllocCount && usize(ai) < ir.MaxAllocs; ai++ {
+-		meta := c.Lower.AllocMeta[ai]
+-		if meta.AstNode == 0 || meta.IsLocalSlot {
+-			continue
+-		}
+-		tier := c.FMIR.Allocs[ai].Tier
+-		ln, _ := c.Pool.LineCol(meta.File, meta.Off)
+-		tierStr := "Tier 0 (Stack)"
+-		if tier == gotype.Tier0Stack {
+-			tierStr = "Tier 0 (Stack)"
+-		} else if tier == gotype.Tier1Region {
+-			tierStr = "Tier 1 (Region)"
+-		} else if tier == gotype.Tier2Linear {
+-			tierStr = "Tier 2 (Linear 0-RC)"
+-		} else if tier == gotype.Tier2RC {
+-			tierStr = "Tier 2 (BiBOP-RC)"
+-		} else {
+-			tierStr = "Tier 3 (Cycle ORC)"
+-		}
+-		var tyBuf [64]byte
+-		tl := c.Env.FormatType(&c.Pool, meta.GoTypeID, tyBuf[:])
+-		region msg {
+-			_ = Stdio.WriteStdout(msg.Fmt("  %s:%d  %-20s  type=%s\n", string(c.Pool.FilePath(meta.File)), ln, tierStr, string(tyBuf[:tl])))
+-		}
+-	}
+-	region msg {
+-		_ = Stdio.WriteStdout(msg.Fmt(
+-			"Summary: Tier0(Stack)=%d Tier1(Region)=%d Tier2(Linear 0-RC)=%d Tier2(BiBOP-RC)=%d Tier3(Cycle)=%d | final-heap-ops=%d final-region-ops=%d | GC=NONE\n",
+-			c.Lower.Tier0Count, c.Lower.Tier1Count, c.Lower.Tier2LinearCount, c.Lower.Tier2RCCount, c.Lower.Tier3CycleCount,
+-			c.Lower.FinalHeapOps, c.Lower.FinalRegionOps))
+-		convStr := "false"
+-		if c.Lower.AndersenConverged { convStr = "true" }
+-		ovStr := "false"
+-		if c.Lower.HasAllocOverflow { ovStr = "true" }
+-		_ = Stdio.WriteStdout(msg.Fmt(
+-			"fMIR & Andersen: funcs=%d blocks=%d insts=%d iters=%d converged=%s overflow=%s | call-site devirt=%d poly=%d\n",
+-			c.FMIR.FuncCount, c.FMIR.BlockCount-1, c.FMIR.InstCount, c.Lower.AndersenIters,
+-			convStr, ovStr, c.Lower.DevirtCallSites, c.Lower.PolyCallSites))
+-		_ = Stdio.WriteStdout(msg.Fmt(
+-			"fMIR Opt: folded=%d dce=%d egraph=%d pruned-funcs=%d stack-slices=%d region-allocs=%d static-init=%d static-return=%d joined-spawns=%d linear-drops=%d\n",
+-			c.FMIR.OptFolded, c.FMIR.OptDCE, c.FMIR.EGraphRewrites, c.Lower.PrunedFuncCount,
+-			c.Lower.StackPromotedSlices, c.Lower.RegionPromotedAllocs, c.Lower.StaticPromotedAllocs, c.Lower.SingletonReturns, c.Lower.JoinedSpawns, c.Lower.LinearDropsEmitted))
+-		sumConvStr := "false"
+-		if c.Lower.SummaryConverged { sumConvStr = "true" }
+-		if !c.Lower.SummaryConverged && c.Lower.SummaryBudgetReason != 0 {
+-			bfName := ""
+-			if c.Lower.SummaryBudgetFunc < c.FMIR.FuncCount {
+-				bfName = string(c.FMIR.Strings.Slice(c.FMIR.Funcs[c.Lower.SummaryBudgetFunc].NameStr))
+-			}
+-			_ = Stdio.WriteStdout(msg.Fmt(
+-				"Compositional Summaries: sccs=%d sites=%d max-words=%d converged=%s (budget reason=%d func=%s) | cross-check exact=%d tighter=%d\n",
+-				c.Lower.SummarySCCs, c.Lower.SummarySites, c.Lower.SummaryMaxWords, sumConvStr,
+-				c.Lower.SummaryBudgetReason, bfName, c.Lower.SummaryCrossExact, c.Lower.SummaryCrossTighter))
+-		} else {
+-			_ = Stdio.WriteStdout(msg.Fmt(
+-				"Compositional Summaries: sccs=%d sites=%d max-words=%d converged=%s | cross-check exact=%d tighter=%d\n",
+-				c.Lower.SummarySCCs, c.Lower.SummarySites, c.Lower.SummaryMaxWords, sumConvStr,
+-				c.Lower.SummaryCrossExact, c.Lower.SummaryCrossTighter))
+-		}
+-		_ = Stdio.WriteStdout(msg.Fmt(
+-			"Bounds-Check Elimination: %d/%d slice/array accesses statically proven in-bounds\n",
+-			c.Env.ProvenBCECount, c.Env.TotalIdxCount))
+-		noHeapStatus := "PASS (0 heap)"
+-		if (c.Lower.HasAllocOverflow && !c.Lower.SummaryConverged) || (!c.Lower.AndersenConverged && !c.Lower.SummaryConverged) {
+-			noHeapStatus = "FAIL (incomplete proof)"
+-		} else if c.Lower.FinalHeapOps > 0 || c.Lower.Tier2LinearCount+c.Lower.Tier2RCCount+c.Lower.Tier3CycleCount > 0 {
+-			noHeapStatus = "USES HEAP (OpAllocLinear remains)"
+-		}
+-		_ = Stdio.WriteStdout(msg.Fmt(
+-			"Strict Bug Audit: leaks(ZGO-E001)=%d double-close(ZGO-E005)=%d OOB(ZGO-E002)=%d races(ZGO-E003)=%d | --no-heap: %s\n",
+-			c.Env.LeakCount+c.Lower.PathLeakCount, c.Lower.DoubleCloseCount, c.Env.StaticOOBCount, c.Env.RaceCount+c.Lower.AliasRaceCount, noHeapStatus))
+-		_ = Stdio.WriteStdout(msg.Fmt(
+-			"Deep Verification: inferred-linear-res=%d inferred-typestate-pairs=%d syscall-contracts=%d vrange-bce=%d hangs(ZGO-E006)=%d inf-rec(ZGO-E007)=%d div-zero(ZGO-E008)=%d nil-deref(ZGO-E009)=%d\n",
+-			c.Lower.LinearResTypes, c.Lower.TypestatePairs, c.Lower.SyscallContracts, c.Lower.VRangeBCE,
+-			c.Lower.HangCount, c.Lower.InfRecurseCount, c.Lower.DivZeroCount, c.Lower.NilDerefCount))
+-		var effN u64 = u64(c.Lower.InferredConcurrency)
+-		if effN < 1 { effN = 1 }
+-		estMaxRam := u64(c.Lower.StaticBssBytes) + (u64(c.Lower.MaxCallStackBytes)+u64(c.Lower.MaxRegionBytes))*effN
+-		if c.Lower.FinalHeapOps == 0 && c.Lower.ConcurrencyBounded && !c.Lower.HasUnboundedRecursion {
+-			_ = Stdio.WriteStdout(msg.Fmt(
+-				"Dynamic Sizing & Max RAM (M6.4): maxFibers=%d maxPollFDs=%d stackSize=%dB envStride=%dB regionInit=%dB | staticBSS=%dB maxRAM=%dB (PROVEN)\n",
+-				c.Lower.ConfiguredMaxFibers, c.Lower.ConfiguredMaxPollFDs, c.Lower.ConfiguredStackSize,
+-				c.Lower.ConfiguredEnvBytes, c.Lower.ConfiguredRegionInitBytes, c.Lower.StaticBssBytes, estMaxRam))
+-		} else {
+-			unkWhy := "dynamic_heap"
+-			if c.Lower.FinalHeapOps == 0 && !c.Lower.ConcurrencyBounded {
+-				unkWhy = "unbounded_spawn"
+-			} else if c.Lower.FinalHeapOps == 0 && c.Lower.HasUnboundedRecursion {
+-				unkWhy = "unbounded_recursion"
+-			}
+-			_ = Stdio.WriteStdout(msg.Fmt(
+-				"Dynamic Sizing & Max RAM (M6.4): maxFibers=%d maxPollFDs=%d stackSize=%dB envStride=%dB regionInit=%dB | staticBSS=%dB maxRAM=unknown (%s)\n",
+-				c.Lower.ConfiguredMaxFibers, c.Lower.ConfiguredMaxPollFDs, c.Lower.ConfiguredStackSize,
+-				c.Lower.ConfiguredEnvBytes, c.Lower.ConfiguredRegionInitBytes, c.Lower.StaticBssBytes, unkWhy))
+-		}
+-	}
+-	return true
+-}
+-
+-func (c *Compiler) runBuild(srcPath string, outPath string, target string, emitDbg bool, verbose bool, noHeap bool, strict bool) bool with Stdio, FS, Env, Syscall, Clock {
+-	tb := const []byte(target)
+-	isWasm := gopool.BytesEqStr(tb, "wasm32") || gopool.BytesEqStr(tb, "wasm")
+-	isRP := gopool.BytesEqStr(tb, "rp2040") || gopool.BytesEqStr(tb, "pico") || gopool.BytesEqStr(tb, "thumb")
+-	isAVR := gopool.BytesEqStr(tb, "avr") || gopool.BytesEqStr(tb, "arduino") || gopool.BytesEqStr(tb, "atmega32u4")
+-	isWin := gopool.BytesEqStr(tb, "windows-amd64") || gopool.BytesEqStr(tb, "pe64") || gopool.BytesEqStr(tb, "win64")
+-	isArm64 := gopool.BytesEqStr(tb, "linux-arm64") || gopool.BytesEqStr(tb, "arm64") || gopool.BytesEqStr(tb, "aarch64")
+-	isRV64 := gopool.BytesEqStr(tb, "linux-riscv64") || gopool.BytesEqStr(tb, "riscv64") || gopool.BytesEqStr(tb, "rv64")
+-	isWGSL := gopool.BytesEqStr(tb, "wgsl") || gopool.BytesEqStr(tb, "webgpu")
+-	isX64 := gopool.BytesEqStr(tb, "linux-amd64") || gopool.BytesEqStr(tb, "amd64") || gopool.BytesEqStr(tb, "linux-amd64-fmir") || gopool.BytesEqStr(tb, "fmir-x64")
+-
+-	if !isWasm && !isRP && !isAVR && !isWin && !isArm64 && !isRV64 && !isWGSL && !isX64 {
+-		region msg {
+-			_ = Stdio.WriteStderr(msg.Fmt(
+-				"zerogo: unknown --target '%s' (supported: linux-amd64, linux-arm64, linux-riscv64, windows-amd64, wasm32, rp2040, avr, wgsl)\n",
+-				target))
+-		}
+-		return false
+-	}
+-	layout := ir.LayoutX64()
+-	if isWasm || isRP || isAVR || isWGSL {
+-		layout = ir.LayoutWasm32()
+-	}
+-	c.ProfID = golex.TargetID(tb)
+-	if !c.loadAndCheck(srcPath, layout, noHeap, isX64 || isArm64 || isRV64 || isWin, isX64 || isWin) {
+-		return false
+-	}
+-	strictWarns := c.effectiveStrictWarns()
+-	if strict && strictWarns > 0 {
+-		c.printDiags()
+-		if !c.JsonMode {
+-			region smsg {
+-				_ = Stdio.WriteStderr(smsg.Fmt("error: --strict: aborting due to %d warning(s)\n", strictWarns))
+-			}
+-		}
+-		return false
+-	}
+-
+-	if isWasm {
+-		region be {
+-			fwasm := be.Alloc[wasm.State]()
+-			if !wasm.CompileModule(&c.FMIR, fwasm) {
+-				_ = Stdio.WriteStderr(const []byte("zerogo: fCodegen wasm32 emission failed\n"))
+-				return false
+-			}
+-			_ = FS.RemoveAll(outPath)
+-			if err := FS.WriteFile(outPath, fwasm.OutBuf[:fwasm.OutLen]); err != nil {
+-				return false
+-			}
+-			if verbose {
+-				_ = Stdio.WriteStdout(be.Fmt(
+-					"zerogo: built %s (target=wasm32 via fMIR+fCodegen, %d bytes, funcs=%d, gpu-safe=%d)\n",
+-					outPath, fwasm.OutLen, c.FMIR.FuncCount, c.FMIR.GPUEligibleFuncs))
+-			}
+-		}
+-		return true
+-	}
+-	if isRP {
+-		region be {
+-			frp := be.Alloc[rp2040.State]()
+-			if !rp2040.CompileModule(&c.FMIR, frp) {
+-				_ = Stdio.WriteStderr(const []byte("zerogo: fCodegen rp2040 Thumb-16 UF2 emission failed\n"))
+-				return false
+-			}
+-			_ = FS.RemoveAll(outPath)
+-			if err := FS.WriteFile(outPath, frp.UF2[:frp.UF2Len]); err != nil {
+-				return false
+-			}
+-			if verbose {
+-				_ = Stdio.WriteStdout(be.Fmt(
+-					"zerogo: built %s (target=rp2040 UF2 via fMIR+fCodegen, UF2=%d bytes, Flash=%d B)\n",
+-					outPath, frp.UF2Len, frp.Pos))
+-			}
+-		}
+-		return true
+-	}
+-	if isAVR {
+-		region be {
+-			favr := be.Alloc[avr.State]()
+-			if !avr.CompileModule(&c.FMIR, favr) {
+-				_ = Stdio.WriteStderr(const []byte("zerogo: fCodegen avr ATmega32U4 Intel HEX emission failed\n"))
+-				return false
+-			}
+-			_ = FS.RemoveAll(outPath)
+-			if err := FS.WriteFile(outPath, favr.Hex[:favr.HexLen]); err != nil {
+-				return false
+-			}
+-			if verbose {
+-				_ = Stdio.WriteStdout(be.Fmt(
+-					"zerogo: built %s (target=avr HEX via fMIR+fCodegen, HEX=%d bytes, Flash=%d/28672 B)\n",
+-					outPath, favr.HexLen, favr.Pos))
+-			}
+-		}
+-		return true
+-	}
+-	if isWin {
+-		region be {
+-			fx64 := be.Alloc[x64.State]()
+-			flc := be.Alloc[x64.LowerCtx]()
+-			if !x64.CompileModule(&c.FMIR, fx64, flc, true) || !x64.LinkPE32Plus(fx64) {
+-				_ = Stdio.WriteStderr(const []byte("zerogo: fMIR PE32+ codegen/linking failed\n"))
+-				return false
+-			}
+-			_ = FS.RemoveAll(outPath)
+-			if err := FS.WriteFile(outPath, fx64.OutBuf[:fx64.OutLen]); err != nil {
+-				return false
+-			}
+-			if verbose {
+-				_ = Stdio.WriteStdout(be.Fmt(
+-					"zerogo: built %s (target=windows-amd64 PE32+ via fMIR, %d bytes, isle=%d, gpu-safe=%d, lineage=%d)\n",
+-					outPath, fx64.OutLen, fx64.ISLERewrites, c.FMIR.GPUEligibleFuncs, c.FMIR.LineageCount))
+-			}
+-		}
+-		return true
+-	}
+-	if isArm64 {
+-		region be {
+-			fa64 := be.Alloc[aarch64.State]()
+-			if !aarch64.CompileModule(&c.FMIR, fa64) || !aarch64.LinkELF64(fa64) {
+-				_ = Stdio.WriteStderr(const []byte("zerogo: fMIR AArch64 ELF64 codegen failed\n"))
+-				return false
+-			}
+-			_ = FS.RemoveAll(outPath)
+-			if err := FS.WriteFile(outPath, fa64.OutBuf[:fa64.OutLen]); err != nil {
+-				return false
+-			}
+-			osCap := os.Root(Syscall)
+-			_ = osCap.Chmod(outPath, 0o755)
+-			if verbose {
+-				_ = Stdio.WriteStdout(be.Fmt(
+-					"zerogo: built %s (target=linux-arm64 AArch64 ELF64 via fMIR+fCodegen, %d bytes, gpu-safe=%d, lineage=%d)\n",
+-					outPath, fa64.OutLen, c.FMIR.GPUEligibleFuncs, c.FMIR.LineageCount))
+-			}
+-		}
+-		return true
+-	}
+-	if isRV64 {
+-		region be {
+-			frv := be.Alloc[riscv64.State]()
+-			if !riscv64.CompileModule(&c.FMIR, frv) || !riscv64.LinkELF64(frv) {
+-				fnName := const []byte("?")
+-				if frv.CurFunc < c.FMIR.FuncCount {
+-					fnName = c.FMIR.Strings.Slice(c.FMIR.Funcs[frv.CurFunc].NameStr)
+-				}
+-				_ = Stdio.WriteStderr(be.Fmt("zerogo: fMIR RISC-V 64 ELF64 codegen failed in %s at %s\n", fnName, ir.OpName(frv.CurOp)))
+-				return false
+-			}
+-			_ = FS.RemoveAll(outPath)
+-			if err := FS.WriteFile(outPath, frv.OutBuf[:frv.OutLen]); err != nil {
+-				return false
+-			}
+-			osCap := os.Root(Syscall)
+-			_ = osCap.Chmod(outPath, 0o755)
+-			if verbose {
+-				_ = Stdio.WriteStdout(be.Fmt(
+-					"zerogo: built %s (target=linux-riscv64 RV64IM ELF64 via fMIR+fCodegen, %d bytes, gpu-safe=%d, lineage=%d)\n",
+-					outPath, frv.OutLen, c.FMIR.GPUEligibleFuncs, c.FMIR.LineageCount))
+-			}
+-		}
+-		return true
+-	}
+-	if isWGSL {
+-		region be {
+-			fwgsl := be.Alloc[wgsl.State]()
+-			if !wgsl.CompileModule(&c.FMIR, fwgsl) {
+-				_ = Stdio.WriteStderr(const []byte("zerogo: no GPU-safe Go functions passed fVerify GPU Eligibility Gate\n"))
+-				return false
+-			}
+-			_ = FS.RemoveAll(outPath)
+-			if err := FS.WriteFile(outPath, fwgsl.OutBuf[:fwgsl.OutLen]); err != nil {
+-				return false
+-			}
+-			if verbose {
+-				_ = Stdio.WriteStdout(be.Fmt(
+-					"zerogo: built %s (target=wgsl WebGPU shader via fMIR+fVerify+fCodegen, %d bytes, kernels=%d, skipped-host=%d)\n",
+-					outPath, fwgsl.OutLen, fwgsl.EmittedKernels, fwgsl.SkippedUnsafe))
+-			}
+-		}
+-		return true
+-	}
+-	region be {
+-		tGen0 := Clock.Now()
+-		fx64 := be.Alloc[x64.State]()
+-		flc := be.Alloc[x64.LowerCtx]()
+-		if !x64.CompileModule(&c.FMIR, fx64, flc, false) {
+-			if !c.JsonMode { _ = Stdio.WriteStderr(const []byte("zerogo: fMIR x64 codegen failed\n")) }
+-			return false
+-		}
+-		// The translation validation reads the machine code, so it runs after codegen.
+-		tTV0 := Clock.Now()
+-		fbmc := be.Alloc[bv.BMCCtx]()
+-		tvRep := x64.CertifyLoweringTV(&c.FMIR, fx64, fbmc)
+-		tTV1 := Clock.Now()
+-		c.PhaseMs[7] = (tTV1 - tTV0) / 1000000
+-		c.TVProven = tvRep.ProvenRUP
+-		c.TVChecked = tvRep.CheckedOps
+-		c.TVFailed = tvRep.FailedOps
+-		c.TVEmitted = tvRep.EmittedOps
+-		c.TVCertified = tvRep.Certified
+-		c.TVReason = tvRep.Reason
+-		if tvRep.FailedOps > 0 {
+-			if !c.JsonMode {
+-				_ = Stdio.WriteStderr(be.Fmt("zerogo: fCodegen x64 translation validation failed at code offset 0x%x: %s\n", tvRep.FailOff, x64.TVReasonName(tvRep.Reason)))
+-			}
+-			return false
+-		}
+-		linked := false
+-		if emitDbg {
+-			linked = x64.LinkELF64WithSymbols(fx64, &c.FMIR)
+-		} else {
+-			linked = x64.LinkELF64(fx64)
+-		}
+-		if !linked {
+-			if !c.JsonMode { _ = Stdio.WriteStderr(const []byte("zerogo: fMIR x64 ELF64 linking failed\n")) }
+-			return false
+-		}
+-		c.BuiltBytes = fx64.OutLen
+-		_ = FS.RemoveAll(outPath)
+-		if err := FS.WriteFile(outPath, fx64.OutBuf[:fx64.OutLen]); err != nil {
+-			return false
+-		}
+-		osCap := os.Root(Syscall)
+-		_ = osCap.Chmod(outPath, 0o755)
+-		c.PhaseMs[8] = (Clock.Now() - tTV1 + tTV0 - tGen0) / 1000000
+-		if verbose && !c.JsonMode {
+-			if emitDbg {
+-				_ = Stdio.WriteStdout(be.Fmt(
+-					"zerogo: built %s (target=linux-amd64 ELF64+DWARF4+RUP-TV via fMIR+fCodegen, %d bytes, lines=%d, tv_rup=%d/%d, tv_cert=%s, gpu-safe=%d)\n",
+-					outPath, fx64.OutLen, fx64.LineCount, tvRep.ProvenRUP, tvRep.CheckedOps, x64.TVReasonName(tvRep.Reason), c.FMIR.GPUEligibleFuncs))
+-			} else {
+-				_ = Stdio.WriteStdout(be.Fmt(
+-					"zerogo: built %s (target=linux-amd64 ELF64+RUP-TV via fMIR+fCodegen, %d bytes, tv_rup=%d/%d, tv_cert=%s, gpu-safe=%d)\n",
+-					outPath, fx64.OutLen, tvRep.ProvenRUP, tvRep.CheckedOps, x64.TVReasonName(tvRep.Reason), c.FMIR.GPUEligibleFuncs))
+-			}
+-			_ = Stdio.WriteStdout(be.Fmt(
+-				"zerogo: phases(ms): load=%d check=%d lower=%d val=%d analyze=%d opt=%d final=%d tv=%d codegen=%d\n",
+-				c.PhaseMs[0], c.PhaseMs[1], c.PhaseMs[2], c.PhaseMs[3], c.PhaseMs[4], c.PhaseMs[5], c.PhaseMs[6], c.PhaseMs[7], c.PhaseMs[8]))
+-			_ = Stdio.WriteStdout(be.Fmt(
+-				"zerogo: analyze(ms): andersen=%d linear=%d prog=%d vrange=%d summaries=%d promo=%d regions=%d audit=%d\n",
+-				c.AnSubMs[0], c.AnSubMs[1], c.AnSubMs[2], c.AnSubMs[3], c.AnSubMs[4], c.AnSubMs[5], c.AnSubMs[6], c.AnSubMs[7]))
+-		}
+-	}
+ 	return true
+ }
+ 
+@@ -1608,7 +964,6 @@ func (c *Compiler) runHighBuild(srcPath string, outPath string, target string, v
+ 		_ = Stdio.WriteStderr(const []byte("zerogo: --high-mir has the targets linux-amd64 and linux-riscv64\n"))
+ 		return false
+ 	}
+-	c.HighPath = true
+ 	c.ProfID = golex.TargetID(tb)
+ 	sp := const []byte(srcPath)
+ 	// A program in the text of High-MIR goes straight to the planner: no Go, no frontend.
+@@ -1774,17 +1129,14 @@ func isHelpFlag(ab const []byte) bool {
+ 
+ func printUsage() with Stdio {
+ 	region msg {
+-		_ = Stdio.WriteStdout(msg.Fmt(
+-			"zerogo v%s — zero-GC multi-target native Go compiler & formal verifier (x86-64 ELF64/PE32+, ARM64, RISC-V 64, Wasm32, RP2040 UF2, AVR HEX, WebGPU WGSL)\n",
+-			Version))
++		_ = Stdio.WriteStdout(msg.Fmt("zerogo v%s: Go to native code through High-MIR (linux-amd64, linux-riscv64)\n", Version))
+ 	}
+ 	_ = Stdio.WriteStdout(const []byte(
+ 		"Usage:\n" +
+-			"  zerogo build  [--target=...] [-g] [-v] [--no-heap[=all|local]] [--strict[=local|all]] [-o <out>] <file.go|pkg-dir>\n" +
+-			"  zerogo verify [--all-errors] [--no-color] <file.go|pkg-dir>\n" +
+-			"  zerogo lint   [--strict[=local|all]] [--no-heap[=all|local]] [--json] <file.go|pkg-dir|./...>\n" +
+-			"  zerogo audit  [--json] [--html <out.html>] [--no-heap[=all|local]] [--strict=all] <file.go|pkg-dir>\n" +
+-			"  zerogo studio [--port=7701] [--no-heap[=all|local]] [--strict=all] <file.go|pkg-dir>\n" +
++			"  zerogo build [--target=...] [-v] [--heap=<size>] [-o <out>] <file.go|pkg-dir|file.hmir>\n" +
++			"  zerogo test  [--target=...] [-o <out>] <file.hmir>\n" +
++			"  zerogo fmt   [--flat] [--func=name] <file.hmir>\n" +
++			"  zerogo xref  (--calls=name | --field=type.field) <file.hmir>\n" +
+ 			"  zerogo version\n"))
+ }
+ 
+@@ -1813,237 +1165,6 @@ func runCLI() i32 with Stdio, FS, Env, Syscall, Clock, Guarded, Exec {
+ 		}
+ 		return 0
+ 	}
+-	if gopool.BytesEqStr(cmdB, "lint") || gopool.BytesEqStr(cmdB, "check") {
+-		noHeap := false
+-		noHeapLocal := false
+-		strict := false
+-		strictAll := false
+-		jsonOut := false
+-		srcPath := ""
+-		for i := usize(2); i < argc; i++ {
+-			a := Env.Arg(i)
+-			ab := const []byte(a)
+-			if isHelpFlag(ab) {
+-				_ = Stdio.WriteStdout(const []byte("Usage: zerogo lint|check [--json] [--strict[=local|all]] [--no-heap[=all|local]] [--all-errors] [--no-color] <file.go|pkg-dir|./...>\n\nOptions:\n  --json               Emit machine-readable zerogo-cli-v1 JSON report\n  --strict[=local|all] Exit non-zero on ZGO-W* warnings (default: local module)\n  --no-heap[=all|local] Reject non-LIFO heap allocations (default: all)\n  --all-errors         Show all diagnostics without capping at 10\n  --no-color           Disable ANSI colors in diagnostics\n"))
+-				return 0
+-			} else if gopool.BytesEqStr(ab, "--json") {
+-				jsonOut = true
+-			} else if gopool.BytesEqStr(ab, "--no-heap") || gopool.BytesEqStr(ab, "--no-heap=all") {
+-				noHeap = true
+-				noHeapLocal = false
+-			} else if gopool.BytesEqStr(ab, "--no-heap=local") {
+-				noHeap = true
+-				noHeapLocal = true
+-			} else if gopool.BytesEqStr(ab, "--strict") || gopool.BytesEqStr(ab, "-strict") || gopool.BytesEqStr(ab, "--strict=local") {
+-				strict = true
+-				strictAll = false
+-			} else if gopool.BytesEqStr(ab, "--strict=all") || gopool.BytesEqStr(ab, "-strict=all") {
+-				strict = true
+-				strictAll = true
+-			} else if gopool.BytesEqStr(ab, "--all-errors") || gopool.BytesEqStr(ab, "-all-errors") {
+-				allErrors = true
+-			} else if gopool.BytesEqStr(ab, "--no-color") || gopool.BytesEqStr(ab, "-no-color") {
+-				useColor = false
+-			} else {
+-				srcPath = a
+-			}
+-		}
+-		if len(srcPath) == 0 {
+-			_ = Stdio.WriteStderr(const []byte("zerogo lint: missing <file.go|pkg-dir|./...>\n"))
+-			return 1
+-		}
+-		ok := false
+-		region comp {
+-			c := comp.Alloc[Compiler]()
+-			c.UseColor = useColor
+-			c.AllErrors = allErrors
+-			c.JsonMode = jsonOut
+-			c.NoHeapLocal = noHeapLocal
+-			c.StrictAll = strictAll
+-			ok = c.runLint(srcPath, noHeap, strict)
+-			if jsonOut {
+-				c.emitLintJSON(ok, srcPath)
+-			}
+-		}
+-		if !ok {
+-			return 1
+-		}
+-		return 0
+-	}
+-	if gopool.BytesEqStr(cmdB, "verify") {
+-		jsonOut := false
+-		srcPath := ""
+-		for i := usize(2); i < argc; i++ {
+-			a := Env.Arg(i)
+-			ab := const []byte(a)
+-			if isHelpFlag(ab) {
+-				_ = Stdio.WriteStdout(const []byte("Usage: zerogo verify [--json] [--all-errors] [--no-color] <file.go|pkg-dir>\n\nRuns fMIR Trusted Kernel Validator, fVerify, Bounded Model Checking (BMC), and x64 RUP Translation Validation.\n"))
+-				return 0
+-			} else if gopool.BytesEqStr(ab, "--json") {
+-				jsonOut = true
+-			} else if gopool.BytesEqStr(ab, "--all-errors") || gopool.BytesEqStr(ab, "-all-errors") {
+-				allErrors = true
+-			} else if gopool.BytesEqStr(ab, "--no-color") || gopool.BytesEqStr(ab, "-no-color") {
+-				useColor = false
+-			} else {
+-				srcPath = a
+-			}
+-		}
+-		if len(srcPath) == 0 {
+-			_ = Stdio.WriteStderr(const []byte("zerogo verify: missing <file.go|pkg-dir>\n"))
+-			return 1
+-		}
+-		ok := false
+-		region comp {
+-			c := comp.Alloc[Compiler]()
+-			c.UseColor = useColor
+-			c.AllErrors = allErrors
+-			c.JsonMode = jsonOut
+-			if c.loadAndCheck(srcPath, ir.LayoutX64(), false, true, x64.NativeAtomics) {
+-				vr := ir.ValidateModule(&c.FMIR)
+-				region bmc {
+-					fbmc := bmc.Alloc[bv.BMCCtx]()
+-					bmcRes := verify.RunBMCPass(&c.FMIR, fbmc, 4)
+-					// No machine code here: the result is the schema check, not a certificate.
+-					tvRep := x64.ValidateLoweringTVRecord(&c.FMIR, fbmc)
+-					c.TVReason = tvRep.Reason
+-					pchk := ir.VerifyProofPath(&c.FMIR)
+-					ok = vr.OK && bmcRes.CounterexCount == 0 && tvRep.FailedOps == 0 && pchk.Valid
+-					if jsonOut {
+-						c.emitVerifyJSON(ok, srcPath, vr.FuncChecked, bmcRes.ProvenCount, bmcRes.CounterexCount, tvRep.ProvenRUP, tvRep.CheckedOps, tvRep.FailedOps, pchk.Valid, pchk.StepCount)
+-					} else {
+-						pathStatus := "ok"
+-						if !pchk.Valid {
+-							pathStatus = "BROKEN"
+-						}
+-						_ = Stdio.WriteStdout(bmc.Fmt(
+-							"zerogo verify (fMIR+fSolve+fVerify+fCodegen): kernel_ok=%d gpu_safe=%d bmc_proven=%d bmc_ce=%d tv_rup=%d/%d lineage=%d path=%s(%d,0x%x)\n",
+-							vr.FuncChecked, c.FMIR.GPUEligibleFuncs, bmcRes.ProvenCount, bmcRes.CounterexCount,
+-							tvRep.ProvenRUP, tvRep.CheckedOps, c.FMIR.LineageCount,
+-							pathStatus, pchk.StepCount, pchk.ComposedWitness))
+-					}
+-				}
+-			} else if jsonOut {
+-				c.emitVerifyJSON(false, srcPath, 0, 0, 0, 0, 0, 0, false, 0)
+-			}
+-		}
+-		if !ok {
+-			return 1
+-		}
+-		return 0
+-	}
+-	if gopool.BytesEqStr(cmdB, "studio") {
+-		noHeap := false
+-		noHeapLocal := false
+-		strictAll := false
+-		portStr := "7701"
+-		srcPath := ""
+-		for i := usize(2); i < argc; i++ {
+-			a := Env.Arg(i)
+-			ab := const []byte(a)
+-			if isHelpFlag(ab) {
+-				_ = Stdio.WriteStdout(const []byte("Usage: zerogo studio [--port=7701] [--no-heap[=all|local]] [--strict=all] <file.go|pkg-dir>\n"))
+-				return 0
+-			} else if len(ab) > 7 && gopool.BytesEqStr(ab[:7], "--port=") {
+-				portStr = a[7:]
+-			} else if gopool.BytesEqStr(ab, "--port") && i+1 < argc {
+-				i++
+-				portStr = Env.Arg(i)
+-			} else if gopool.BytesEqStr(ab, "--no-heap") || gopool.BytesEqStr(ab, "--no-heap=all") {
+-				noHeap = true
+-				noHeapLocal = false
+-			} else if gopool.BytesEqStr(ab, "--no-heap=local") {
+-				noHeap = true
+-				noHeapLocal = true
+-			} else if gopool.BytesEqStr(ab, "--strict=all") {
+-				strictAll = true
+-			} else {
+-				srcPath = a
+-			}
+-		}
+-		if len(srcPath) == 0 {
+-			_ = Stdio.WriteStderr(const []byte("zerogo studio: missing <file.go|pkg-dir>\n"))
+-			return 1
+-		}
+-		return i32(runStudioServer(srcPath, portStr, noHeap, noHeapLocal, strictAll))
+-	}
+-	if gopool.BytesEqStr(cmdB, "audit") {
+-		noHeap := false
+-		noHeapLocal := false
+-		strictAll := false
+-		jsonOut := false
+-		htmlOut := ""
+-		traceReach := ""
+-		srcPath := ""
+-		for i := usize(2); i < argc; i++ {
+-			a := Env.Arg(i)
+-			ab := const []byte(a)
+-			if isHelpFlag(ab) {
+-				_ = Stdio.WriteStdout(const []byte("Usage: zerogo audit [--json] [--html <out.html>] [--trace-reach=<substr>] [--no-heap[=all|local]] [--strict=all] [--all-errors] [--no-color] <file.go|pkg-dir>\n\nOptions:\n  --json                 Emit machine-readable fmir-evidence-v1 JSON report\n  --html <out.html>      Write self-contained interactive HTML audit report\n  --trace-reach=<substr> Print reachability witness call-chains for matching functions\n  --no-heap[=all|local]  Reject non-LIFO heap allocations (default: all)\n  --all-errors           Show all diagnostics without capping at 10\n  --no-color             Disable ANSI colors in diagnostics\n"))
+-				return 0
+-			} else if gopool.BytesEqStr(ab, "--no-heap") || gopool.BytesEqStr(ab, "--no-heap=all") {
+-				noHeap = true
+-				noHeapLocal = false
+-			} else if gopool.BytesEqStr(ab, "--no-heap=local") {
+-				noHeap = true
+-				noHeapLocal = true
+-			} else if gopool.BytesEqStr(ab, "--strict=all") {
+-				strictAll = true
+-			} else if gopool.BytesEqStr(ab, "--json") {
+-				jsonOut = true
+-			} else if gopool.BytesEqStr(ab, "--html") && i+1 < argc {
+-				i++
+-				htmlOut = Env.Arg(i)
+-			} else if len(ab) > 7 && gopool.BytesEqStr(ab[:7], "--html=") {
+-				htmlOut = a[7:]
+-			} else if len(ab) > 14 && gopool.BytesEqStr(ab[:14], "--trace-reach=") {
+-				traceReach = a[14:]
+-			} else if gopool.BytesEqStr(ab, "--all-errors") || gopool.BytesEqStr(ab, "-all-errors") {
+-				allErrors = true
+-			} else if gopool.BytesEqStr(ab, "--no-color") || gopool.BytesEqStr(ab, "-no-color") {
+-				useColor = false
+-			} else {
+-				srcPath = a
+-			}
+-		}
+-		if len(srcPath) == 0 {
+-			_ = Stdio.WriteStderr(const []byte("zerogo audit: missing <file.go|pkg-dir>\n"))
+-			return 1
+-		}
+-		ok := false
+-		region comp {
+-			c := comp.Alloc[Compiler]()
+-			c.UseColor = useColor
+-			c.AllErrors = allErrors
+-			c.NoHeapLocal = noHeapLocal
+-			c.StrictAll = strictAll
+-			if len(traceReach) > 0 {
+-				if c.loadAndCheck(srcPath, ir.LayoutX64(), noHeap, true, x64.NativeAtomics) {
+-					c.printReachTraces(traceReach)
+-					ok = true
+-				}
+-			} else if len(htmlOut) > 0 {
+-				if c.loadAndCheck(srcPath, ir.LayoutX64(), noHeap, true, x64.NativeAtomics) {
+-					ok = c.writeAuditHTML(htmlOut, srcPath, noHeap, false)
+-				}
+-			} else if jsonOut {
+-				if c.loadAndCheck(srcPath, ir.LayoutX64(), noHeap, true, x64.NativeAtomics) {
+-					region jb {
+-						jbuf := jb.Bytes(524288)
+-						n := c.emitRichAuditJSON(jbuf, srcPath)
+-						_ = Stdio.WriteStdout(jbuf[:n])
+-					}
+-					ok = true
+-				}
+-			} else {
+-				ok = c.runAudit(srcPath, noHeap)
+-			}
+-		}
+-		if !ok {
+-			return 1
+-		}
+-		return 0
+-	}
+ 	if gopool.BytesEqStr(cmdB, "xref") {
+ 		// zerogo xref --calls=name | --field=type.field file.hmir: the functions that call a function
+ 		// or use a field of a named structure.
+@@ -2120,14 +1241,7 @@ func runCLI() i32 with Stdio, FS, Env, Syscall, Clock, Guarded, Exec {
+ 		return 0
+ 	}
+ 	if gopool.BytesEqStr(cmdB, "build") {
+-		emitDbg := false
+ 		verbose := false
+-		noHeap := false
+-		noHeapLocal := false
+-		strict := false
+-		strictAll := false
+-		jsonOut := false
+-		highMir := false
+ 		var heap u64 = 0
+ 		target := "linux-amd64"
+ 		outPath := ""
+@@ -2136,12 +1250,10 @@ func runCLI() i32 with Stdio, FS, Env, Syscall, Clock, Guarded, Exec {
+ 			a := Env.Arg(i)
+ 			ab := const []byte(a)
+ 			if isHelpFlag(ab) {
+-				_ = Stdio.WriteStdout(const []byte("Usage: zerogo build [options] <file.go|pkg-dir>\n\nOptions:\n  -o <path>            Output binary/artifact path\n  --target=<target>    Target: linux-amd64 (default), linux-arm64, linux-riscv64,\n                       windows-amd64, wasm32, rp2040, avr, wgsl\n  -g                   Include ELF symbols and DWARF v4 line info (Linux x86-64)\n  -v                   Verbose build summary\n  --high-mir           Compile through High-MIR (linux-amd64, linux-riscv64); -v prints what was checked\n  --heap=<size>        With --high-mir: objects without a bound go to a heap of this size that is never freed\n                       (default: no heap, such a program is refused)\n  --json               Emit machine-readable zerogo-cli-v1 JSON report\n  --no-heap[=all|local] Forbid non-LIFO heap allocations (default: all)\n  --strict[=local|all] Treat ZGO-W* warnings as errors (default: local module)\n  --all-errors         Show all diagnostics without capping at 10\n  --no-color           Disable ANSI colors in diagnostics\n"))
++				_ = Stdio.WriteStdout(const []byte("Usage: zerogo build [options] <file.go|pkg-dir>\n\nOptions:\n  -o <path>            Output path\n  --target=<target>    Target: linux-amd64 (default), linux-riscv64\n  -v                   Print what was checked\n  --high-mir           Accepted; High-MIR is the only path\n  --heap=<size>        Objects without a bound go to a heap of this size that is never freed\n                       (default: no heap, such a program is refused)\n  --all-errors         Show all diagnostics without capping at 10\n  --no-color           Disable ANSI colors in diagnostics\n"))
+ 				return 0
+-			} else if gopool.BytesEqStr(ab, "--json") {
+-				jsonOut = true
+ 			} else if gopool.BytesEqStr(ab, "--high-mir") {
+-				highMir = true
++				// the only path; the flag stays accepted
+ 			} else if startsWith(ab, "--heap=") {
+ 				size, okSize := byteSize(ab[7:])
+ 				if !okSize {
+@@ -2149,22 +1261,8 @@ func runCLI() i32 with Stdio, FS, Env, Syscall, Clock, Guarded, Exec {
+ 					return 1
+ 				}
+ 				heap = size
+-			} else if gopool.BytesEqStr(ab, "-g") {
+-				emitDbg = true
+ 			} else if gopool.BytesEqStr(ab, "-v") {
+ 				verbose = true
+-			} else if gopool.BytesEqStr(ab, "--no-heap") || gopool.BytesEqStr(ab, "--no-heap=all") {
+-				noHeap = true
+-				noHeapLocal = false
+-			} else if gopool.BytesEqStr(ab, "--no-heap=local") {
+-				noHeap = true
+-				noHeapLocal = true
+-			} else if gopool.BytesEqStr(ab, "--strict") || gopool.BytesEqStr(ab, "-strict") || gopool.BytesEqStr(ab, "--strict=local") {
+-				strict = true
+-				strictAll = false
+-			} else if gopool.BytesEqStr(ab, "--strict=all") || gopool.BytesEqStr(ab, "-strict=all") {
+-				strict = true
+-				strictAll = true
+ 			} else if gopool.BytesEqStr(ab, "--all-errors") || gopool.BytesEqStr(ab, "-all-errors") {
+ 				allErrors = true
+ 			} else if gopool.BytesEqStr(ab, "--no-color") || gopool.BytesEqStr(ab, "-no-color") {
+@@ -2187,41 +1285,20 @@ func runCLI() i32 with Stdio, FS, Env, Syscall, Clock, Guarded, Exec {
+ 			_ = Stdio.WriteStderr(const []byte("zerogo build: missing <file.go|pkg-dir>\n"))
+ 			return 1
+ 		}
+-		if len(outPath) == 0 {
+-			tb := const []byte(target)
+-			if gopool.BytesEqStr(tb, "wasm32") || gopool.BytesEqStr(tb, "wasm") {
+-				outPath = "out.wasm"
+-			} else if gopool.BytesEqStr(tb, "rp2040") || gopool.BytesEqStr(tb, "pico") || gopool.BytesEqStr(tb, "thumb") {
+-				outPath = "firmware.uf2"
+-			} else if gopool.BytesEqStr(tb, "avr") || gopool.BytesEqStr(tb, "arduino") || gopool.BytesEqStr(tb, "atmega32u4") {
+-				outPath = "firmware.hex"
+-			} else {
+-				outPath = "a.out"
+-			}
+-		}
++		if len(outPath) == 0 { outPath = "a.out" }
+ 		ok := false
+ 		region comp {
+ 			c := comp.Alloc[Compiler]()
+ 			c.UseColor = useColor
+ 			c.AllErrors = allErrors
+-			c.JsonMode = jsonOut
+-			c.NoHeapLocal = noHeapLocal
+-			c.StrictAll = strictAll
+-			if heap > 0 && (!highMir || strict || noHeap) {
+-				_ = Stdio.WriteStderr(const []byte("zerogo: --heap works only with --high-mir, and not with --strict or --no-heap\n"))
+-				return 1
+-			}
+-			if highMir { ok = c.runHighBuild(srcPath, outPath, target, verbose, u32(heap), strict || noHeap) } else { ok = c.runBuild(srcPath, outPath, target, emitDbg, verbose, noHeap, strict) }
+-			if jsonOut {
+-				c.emitBuildJSON(ok, srcPath, outPath, target)
+-			}
++			ok = c.runHighBuild(srcPath, outPath, target, verbose, u32(heap), false)
+ 		}
+ 		if !ok {
+ 			return 1
+ 		}
+ 		return 0
+ 	}
+-	_ = Stdio.WriteStderr(const []byte("zerogo: unknown command (use build, verify, lint, audit, studio, version, help)\n"))
++	_ = Stdio.WriteStderr(const []byte("zerogo: unknown command (use build, test, fmt, xref, version, help)\n"))
+ 	return 1
+ }
+ 
+diff --git a/scripts/check_high.py b/scripts/check_high.py
+index b43b00c..2a9f4d1 100644
+--- a/scripts/check_high.py
++++ b/scripts/check_high.py
+@@ -24,14 +24,10 @@ HEAP = {"slices.go": "64M", "funcloops.go": "64M", "ifacemixed.go": "64K", "defe
+ 
+ # Arguments that must be refused, with a part of the message.
+ REFUSED = (
+-    (["--high-mir", "--heap=64M", "--strict"], "--heap works only with"),
+-    (["--high-mir", "--heap=64M", "--no-heap"], "--heap works only with"),
+-    (["--heap=64M"], "--heap works only with"),
+     (["--high-mir", "--heap=1"], "--heap needs a size"),
+     (["--high-mir", "--heap=4G"], "--heap needs a size"),
+     (["--high-mir", "--heap=64M", "--target=rp2040"], ""),
+-    (["--high-mir", "--strict"], " heap: "),
+-    (["--high-mir", "--no-heap"], " heap: "),
++    (["--high-mir"], " heap: "),
+ )
+ 
+ 
+@@ -44,8 +40,6 @@ def refusals() -> int:
+             out = Path(tmp) / "program"
+             b = subprocess.run([str(ROOT / "bin" / "zerogo"), "build", *args, "-o", str(out), str(src)], capture_output=True, text=True)
+             ok = b.returncode != 0 and text in b.stderr and not out.exists()
+-            if "--heap=64M" not in args and ("--strict" in args or "--no-heap" in args):
+-                ok = ok and "--heap" not in b.stderr  # no offer
+         print(f"{'PASS' if ok else 'FAIL'} refused: {' '.join(args)}")
+         if not ok:
+             print(b.returncode, b.stderr)
+diff --git a/targets-acceptance/README.md b/targets-acceptance/README.md
+new file mode 100644
+index 0000000..1503b64
+--- /dev/null
++++ b/targets-acceptance/README.md
+@@ -0,0 +1,57 @@
++# Acceptance checks of the targets of the old path
++
++The old path of ZeroGo (Go → `golower` → Low-MIR → `fcodegen`) is deleted. Its checks and the
++expected results of its targets stay here. A new back end for a target is accepted when it passes
++the checks of that target again. CI does not run them.
++
++The paths in the scripts and in the workflows are the paths before the move: `examples/`,
++`testdata/` and `scripts/` were at the top of the repository. They are now in this folder.
++
++## What is here
++
++| Path | What it checks |
++|---|---|
++| `ci-old-path.yml` | The old CI. Its steps are the commands below. |
++| `release-old-path.yml` | The release: Linux ELF64 and Windows PE32+ binaries of ZeroGo, and zerogo.exe. |
++| `examples/` | 16 Go programs. 14 are compared with Go 1.27.5 byte for byte; `rp2040_blink.go` and `avr_blink.go` are the programs of the microcontroller targets. |
++| `testdata/*.go` | Regression cases of the standard library, compared with `go run`. |
++| `testdata/split_init`, `large_syntax`, `file_imports`, `type_identity` | Packages of several files: initialization order, large literals, imports per file, type identity. |
++| `testdata/region_*`, `stage3_*`, `stage4_*`, `zero_heap_control.go` | The memory checks of the old path: programs that `--no-heap` must accept, and programs it must refuse with ZGO-E004. |
++| `testdata/args_env_large.go` | More than 256 arguments and 512 variables of the environment, compared with Go. |
++| `testdata/target_profiles` | Per-target file selection, `runtime.GOOS`/`GOARCH`, and packages excluded on avr, rp2040 and wasm32. |
++| `testdata/corpus`, `parity`, `stage5_abi_semantics.go` | The independent corpus and the parity suite with FinCore (`scripts/check_stage5_corpus.py`). |
++| `testdata/fiber` | Tasks on FinCore std/fiber (`scripts/check_shared_fiber.py`). |
++| `scripts/check_std_examples.py` | The examples of the pinned Go standard library. |
++| `scripts/fuzz_diff.py` | Random Go programs, compared with Go. |
++| `scripts/receipt.py` | A build receipt: generate and verify. |
++| `scripts/check_studio_html.py` | `zerogo audit --html` and `zerogo studio`. |
++| `scripts/sandbox_run.py` | Runs a program in a sandbox. |
++
++## The commands as CI ran them
++
++All commands ran at the top of the repository after `make build`.
++
++```sh
++# 14 examples against Go, the same output with the arguments alpha beta
++./bin/zerogo build -v -o /tmp/zg_$ex examples/$ex; diff <(go_build_of_$ex alpha beta) <(/tmp/zg_$ex alpha beta)
++python3 -B scripts/check_std_examples.py
++python3 -B scripts/check_shared_fiber.py --fincore .fincore
++python3 -B scripts/check_stage5_corpus.py --fincore .fincore
++python3 -B scripts/fuzz_diff.py --count 40 --seed 42 --jobs 4
++python3 -B scripts/receipt.py generate --zerogo ./bin/zerogo --compare-go --source examples/fib.go --output /tmp/fib_receipt_bin --receipt /tmp/fib_receipt.json
++python3 -B scripts/receipt.py verify /tmp/fib_receipt.json
++# each testdata/*.go against go run; the packages of several files the same way
++./bin/zerogo build -o /tmp/zg_$t testdata/$t.go; diff <(go run testdata/$t.go) <(/tmp/zg_$t)
++# the targets
++./bin/zerogo build --target=windows-amd64 --no-heap -o /tmp/zg_zhc.exe testdata/zero_heap_control.go   # file: PE32+
++./bin/zerogo build --target=linux-arm64 --no-heap -o /tmp/zg_sum_arm64 sum.go                           # file: ARM aarch64
++./bin/zerogo build --target=linux-riscv64 --no-heap -o /tmp/zg_sum_rv64 sum.go                          # file: RISC-V
++./bin/zerogo build --target=wasm32 --no-heap -o /tmp/zg_wasm_sum.wasm sum.go                            # node: sumTo(10) = 55
++./bin/zerogo build --target=rp2040 --no-heap -o /tmp/pico_blink.uf2 examples/rp2040_blink.go           # UF2 file
++./bin/zerogo build --target=avr --no-heap -o /tmp/micro_blink.hex examples/avr_blink.go                # Intel HEX
++./bin/zerogo build --target=wgsl -o /tmp/zg_fib.wgsl examples/fib.go                                    # has fn fib
++# Windows: zerogo.exe and 14 programs as PE32+, run natively on Windows x64 against Go
++finc build --target=windows_amd64 -o win-dist/zerogo.exe .
++```
++
++The details, with the expected values, are in `ci-old-path.yml`.
+diff --git a/targets-acceptance/ci-old-path.yml b/targets-acceptance/ci-old-path.yml
+new file mode 100644
+index 0000000..8fa6e2d
+--- /dev/null
++++ b/targets-acceptance/ci-old-path.yml
+@@ -0,0 +1,366 @@
++name: CI
++
++on:
++  push:
++    branches: [main]
++  pull_request:
++
++jobs:
++  build-and-test:
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v4
++
++      - name: Setup Go (for differential verification vs go build)
++        uses: actions/setup-go@v5
++        with:
++          go-version: "1.27.5"
++
++      - name: Setup Node.js (for Wasm32 WASI execution verification)
++        uses: actions/setup-node@v4
++        with:
++          node-version: "22"
++
++      - name: Checkout FinCore compiler
++        uses: actions/checkout@v4
++        with:
++          repository: fincore-lang/fincore
++          path: .fincore
++          fetch-depth: 0
++
++      - name: Build FinCore compiler
++        run: |
++          make -C .fincore finc
++          echo "$GITHUB_WORKSPACE/.fincore/bin" >> "$GITHUB_PATH"
++
++      - name: Cache upstream Go stdlib source tarball
++        uses: actions/cache@v4
++        with:
++          path: .cache
++          key: zerogo-go-stdlib-${{ hashFiles('go_stdlib.json') }}
++
++      - name: Build ZeroGo and run unit tests
++        run: |
++          set -euo pipefail
++          finc version
++          finc get
++          make build
++          python3 -B scripts/audit_std.py
++          make test
++          ./bin/zerogo version
++          ./bin/zerogo verify examples/fib.go
++          ./bin/zerogo verify --json examples/fib.go | grep -q '"schema":"zerogo-cli-v1"'
++          ./bin/zerogo check --json examples/fib.go | grep -q '"schema":"zerogo-cli-v1"'
++          ./bin/zerogo audit --json examples/fib.go | grep -qE '"schema": ?"fmir-evidence-v1"'
++          python3 -B scripts/receipt.py generate --zerogo ./bin/zerogo --compare-go --source examples/fib.go --output /tmp/fib_receipt_bin --receipt /tmp/fib_receipt.json
++          python3 -B scripts/receipt.py verify /tmp/fib_receipt.json
++          python3 -B scripts/fuzz_diff.py --count 40 --seed 42 --jobs 4
++
++      - name: Differential test all 14 real Go examples vs official Go 1.27.5 build
++        run: |
++          set -euo pipefail
++          for ex in hello.go fib.go quicksort.go shapes bibop_cache.go linear_drop.go stdlib_demo.go upstream_stdlib.go closures_and_encoding.go iterators_and_crypto.go methods_panic_and_csv.go file_cli_and_verify.go net_crypto_and_gzip.go echo_server; do
++            echo "=== Testing $ex ==="
++            ./bin/zerogo build -v -o "/tmp/zg_$ex" "examples/$ex"
++            if [ -f "examples/$ex/go.mod" ]; then
++              (cd "examples/$ex" && go build -buildvcs=false -ldflags="-s -w" -o "/tmp/go_$ex" .)
++            elif [ -d "examples/$ex" ]; then
++              go build -buildvcs=false -ldflags="-s -w" -o "/tmp/go_$ex" examples/$ex/*.go
++            else
++              go build -buildvcs=false -ldflags="-s -w" -o "/tmp/go_$ex" "examples/$ex"
++            fi
++            diff -u <(ZEROGO_DEMO_ENV=fincore "/tmp/go_$ex" alpha beta) <(ZEROGO_DEMO_ENV=fincore "/tmp/zg_$ex" alpha beta)
++            echo "$ex: EXACT MATCH!"
++          done
++
++      - name: Run examples from the pinned Go standard library
++        run: python3 -B scripts/check_std_examples.py
++
++      - name: Run ZeroGo tasks on FinCore std/fiber
++        run: python3 -B scripts/check_shared_fiber.py --fincore .fincore
++
++      - name: Run Stage 5 ABI, tooling, independent corpus, steady-memory, and FinCore parity suite
++        run: python3 -B scripts/check_stage5_corpus.py --fincore .fincore
++
++      - name: Compare standard library regression cases with Go
++        run: |
++          set -euo pipefail
++          for source in testdata/*.go; do
++            test=$(basename "$source" .go)
++            go run "testdata/$test.go" > "/tmp/go_$test.txt"
++            ./bin/zerogo build -o "/tmp/zg_$test" "testdata/$test.go"
++            timeout 10 "/tmp/zg_$test" > "/tmp/zg_$test.txt"
++            diff -u "/tmp/go_$test.txt" "/tmp/zg_$test.txt"
++          done
++
++      - name: Initialize package variables once, in file name order
++        run: |
++          set -euo pipefail
++          (cd testdata/split_init && go run .) > /tmp/go_split_init.txt
++          ./bin/zerogo build -o /tmp/zg_split_init testdata/split_init
++          /tmp/zg_split_init > /tmp/zg_split_init.txt
++          diff -u /tmp/go_split_init.txt /tmp/zg_split_init.txt
++
++      - name: Keep every element of large literals; generic receivers and initializers
++        run: |
++          set -euo pipefail
++          (cd testdata/large_syntax && go run .) > /tmp/go_large_syntax.txt
++          ./bin/zerogo build -o /tmp/zg_large_syntax testdata/large_syntax
++          /tmp/zg_large_syntax > /tmp/zg_large_syntax.txt
++          diff -u /tmp/go_large_syntax.txt /tmp/zg_large_syntax.txt
++
++      - name: Resolve imports per file (two files import different packages named json)
++        run: |
++          set -euo pipefail
++          (cd testdata/file_imports && go run .) > /tmp/go_file_imports.txt
++          ./bin/zerogo build -o /tmp/zg_file_imports testdata/file_imports
++          /tmp/zg_file_imports > /tmp/zg_file_imports.txt
++          diff -u /tmp/go_file_imports.txt /tmp/zg_file_imports.txt
++
++      - name: Type identity and declaration order (aliases, interface literals, embedded interfaces, len constants)
++        run: |
++          set -euo pipefail
++          (cd testdata/type_identity && go run .) > /tmp/go_type_identity.txt
++          ./bin/zerogo build -o /tmp/zg_type_identity testdata/type_identity
++          /tmp/zg_type_identity > /tmp/zg_type_identity.txt
++          diff -u /tmp/go_type_identity.txt /tmp/zg_type_identity.txt
++
++      - name: Verify standalone single-exe zerogo (no Go, no external files)
++        run: |
++          set -euo pipefail
++          cp bin/zerogo /tmp/zerogo_standalone
++          cp examples/stdlib_demo.go /tmp/standalone_test.go
++          (cd /tmp && env -i PATH=/usr/bin:/bin /tmp/zerogo_standalone build -v -o /tmp/zg_standalone_out /tmp/standalone_test.go)
++          diff -u <("/tmp/go_stdlib_demo.go") <("/tmp/zg_standalone_out")
++          echo "STANDALONE SINGLE-EXE: EXACT MATCH!"
++
++      - name: Verify strict --no-heap, Test A/B, audit consistency, and zerogo lint modes
++        run: |
++          set -euo pipefail
++          for test in complex zero_heap_control region_reuse_stage0 region_early_exits stage3_ctor_bufio stage3_iface_writestring stage3_static_once_init stage3_reach_const; do
++            ./bin/zerogo build --no-heap -o "/tmp/zg_nh_$test" "testdata/$test.go"
++            timeout 10 "/tmp/zg_nh_$test" > "/tmp/zg_nh_$test.txt"
++            diff -u "/tmp/go_$test.txt" "/tmp/zg_nh_$test.txt"
++            ./bin/zerogo audit --json "testdata/$test.go" | grep -qE '"final_heap_ops": ?0'
++            ./bin/zerogo audit --json "testdata/$test.go" | grep -qE '"errors": ?0'
++          done
++          # Stage 1 Test A & early-exits: real OpRegionAlloc with 0 residual OpAllocLinear.
++          ./bin/zerogo audit --json testdata/region_reuse_stage0.go | grep -qE '"final_region_ops": ?1'
++          ./bin/zerogo audit --json testdata/region_early_exits.go | grep -qE '"final_region_ops": ?1'
++          # Negative soundness counterexamples: stay on heap and are rejected by strict --no-heap.
++          ./bin/zerogo audit --json testdata/region_reuse_negative.go | grep -qE '"final_heap_ops": ?1'
++          ./bin/zerogo audit --json testdata/region_reuse_negative.go | grep -qE '"final_region_ops": ?0'
++          for neg in region_reuse_negative stage3_ctor_negative stage3_iface_negative stage3_static_once_negative stage3_panic_recover_negative stage3_reach_negative stage4_chan_lifetime_negative; do
++            if ./bin/zerogo build --no-heap -o /tmp/zg_nh_fail "testdata/$neg.go" 2>/tmp/nh_err.txt; then
++              echo "ERROR: expected --no-heap to reject testdata/$neg.go"
++              exit 1
++            fi
++            grep -q "ZGO-E004" /tmp/nh_err.txt
++          done
++          # Test B: >256 args and >512 env vars must match Go 1.27.5 with zero truncation.
++          ./bin/zerogo build -o /tmp/zg_args_b testdata/args_env_large.go
++          python3 -c '
++          import os, subprocess
++          env = {f"ZGO_ENV_{i}": f"val_{i}" for i in range(600)}
++          env["PATH"] = os.environ.get("PATH", "")
++          env["HOME"] = os.environ.get("HOME", "")
++          args = [str(i) for i in range(1, 301)]
++          out_zgo = subprocess.check_output(["/tmp/zg_args_b"] + args, env=env, text=True)
++          out_go = subprocess.check_output(["go", "run", "testdata/args_env_large.go"] + args, env=env, text=True)
++          assert out_zgo == out_go, f"Test B mismatch:\n{out_zgo}\nvs\n{out_go}"
++          '
++          ./bin/zerogo lint --strict examples/shapes
++          if ./bin/zerogo build --no-heap -o /tmp/zg_nh_fail examples/bibop_cache.go 2>/tmp/nh_err.txt; then
++            echo "ERROR: expected --no-heap to reject examples/bibop_cache.go"
++            exit 1
++          fi
++          grep -q "ZGO-E004" /tmp/nh_err.txt
++          ./bin/zerogo lint examples/bibop_cache.go 2>&1 | tee /tmp/lint_out.txt
++          grep -q "ZGO-W002" /tmp/lint_out.txt
++          grep -q "ZGO-W003" /tmp/lint_out.txt
++          ./bin/zerogo audit examples/shapes
++          ./bin/zerogo audit examples/bibop_cache.go
++          ./bin/zerogo audit examples/file_cli_and_verify.go | grep -qE "inferred-typestate-pairs=[2-9]"
++          ./bin/zerogo audit examples/file_cli_and_verify.go | grep -qE "inferred-linear-res=[1-9]"
++          ./bin/zerogo audit examples/net_crypto_and_gzip.go | grep -qE "inferred-linear-res=[1-9]"
++          ./bin/zerogo audit examples/net_crypto_and_gzip.go | grep -q "vrange-bce="
++          ./bin/zerogo audit examples/echo_server | grep -q "syscall-contracts="
++          # Verify go.mod multi-package resolution + recursive zerogo lint ./...
++          mkdir -p /tmp/zg_ci_mod/internal/calc /tmp/zg_ci_mod/cmd/app
++          printf 'module ci.local/app\n\ngo 1.27\n' > /tmp/zg_ci_mod/go.mod
++          printf 'package calc\nfunc Add(a, b int) int { return a + b }\n' > /tmp/zg_ci_mod/internal/calc/calc.go
++          printf 'package main\nimport ("ci.local/app/internal/calc"; "fmt")\nfunc main() { fmt.Println(calc.Add(20, 22)) }\n' > /tmp/zg_ci_mod/cmd/app/main.go
++          ./bin/zerogo lint --strict /tmp/zg_ci_mod/...
++          ./bin/zerogo build --no-heap -o /tmp/zg_ci_app /tmp/zg_ci_mod/cmd/app
++          test "$(/tmp/zg_ci_app)" = "42"
++
++      - name: Verify all 8 zero-toolchain targets via universal fMIR + fCodegen
++        run: |
++          set -euo pipefail
++          # Pure zero-heap Go kernel for targets without heap runtime
++          printf 'package main\nfunc sumTo(n int) int { s := 0; for i := 1; i <= n; i++ { s += i }; return s }\nfunc main() { _ = sumTo(10) }\n' > /tmp/zg_pure_sum.go
++          # 1. Windows x86-64 PE32+ (zero-heap + physical region arena)
++          ./bin/zerogo build --target=windows-amd64 --no-heap -v -o /tmp/zg_zhc.exe testdata/zero_heap_control.go
++          file /tmp/zg_zhc.exe | grep -q "PE32+"
++          ./bin/zerogo build --target=windows-amd64 --no-heap -v -o /tmp/zg_reg.exe testdata/region_reuse_stage0.go
++          file /tmp/zg_reg.exe | grep -q "PE32+"
++          # 2. Linux AArch64 ELF64
++          ./bin/zerogo build --target=linux-arm64 --no-heap -v -o /tmp/zg_sum_arm64 /tmp/zg_pure_sum.go
++          file /tmp/zg_sum_arm64 | grep -q "ARM aarch64"
++          # 3. Linux RISC-V 64 ELF64
++          ./bin/zerogo build --target=linux-riscv64 --no-heap -v -o /tmp/zg_sum_rv64 /tmp/zg_pure_sum.go
++          file /tmp/zg_sum_rv64 | grep -q "RISC-V"
++          # 4. WebAssembly 1.0 (.wasm) + execute pure Go AND physical region reuse (600KB in 256KB arena) in Node.js V8
++          ./bin/zerogo build --target=wasm32 --no-heap -v -o /tmp/zg_wasm_sum.wasm /tmp/zg_pure_sum.go
++          printf 'package main\nfunc sumRegion(n int) int { s := 0; for i := 0; i < n; i++ { b := make([]int, 150); b[0] = i; b[149] = i * 2; s += b[0] + b[149] }; return s }\nfunc main() { _ = sumRegion(10) }\n' > /tmp/zg_wasm_reg.go
++          ./bin/zerogo build --target=wasm32 --no-heap -v -o /tmp/zg_wasm_reg.wasm /tmp/zg_wasm_reg.go
++          node -e '
++            const fs = require("fs");
++            const mod = new WebAssembly.Module(fs.readFileSync("/tmp/zg_wasm_sum.wasm"));
++            const inst = new WebAssembly.Instance(mod, {});
++            const got = inst.exports.sumTo(10n);
++            if (got !== 55n) { throw new Error("expected 55n, got " + got); }
++            const rmod = new WebAssembly.Module(fs.readFileSync("/tmp/zg_wasm_reg.wasm"));
++            const rinst = new WebAssembly.Instance(rmod, {});
++            const rgot = rinst.exports.sumRegion(500n);
++            if (rgot !== 374250n) { throw new Error("expected 374250n, got " + rgot); }
++            console.log("Wasm32 sumTo(10) =", got.toString(), "sumRegion(500) =", rgot.toString());
++          '
++          # 5. RP2040 ARMv6-M Thumb-16 UF2
++          ./bin/zerogo build --target=rp2040 --no-heap -v -o /tmp/pico_blink.uf2 examples/rp2040_blink.go
++          test -s /tmp/pico_blink.uf2
++          # 6. AVR ATmega32U4 Intel HEX
++          ./bin/zerogo build --target=avr --no-heap -v -o /tmp/micro_blink.hex examples/avr_blink.go
++          grep -q "^:00000001FF$" /tmp/micro_blink.hex
++          # 7. WebGPU WGSL compute shader
++          ./bin/zerogo build --target=wgsl -v -o /tmp/zg_fib.wgsl examples/fib.go
++          grep -q "fn fib" /tmp/zg_fib.wgsl
++
++      - name: Verify per-target build profiles and excluded packages
++        run: |
++          set -euo pipefail
++          # unix-only package builds on linux-amd64, but is excluded on avr, rp2040 and wasm32
++          ./bin/zerogo build --no-heap -o /tmp/zg_tp_unix testdata/target_profiles/use_unix
++          /tmp/zg_tp_unix
++          for tgt in avr rp2040 wasm32; do
++            if ./bin/zerogo build --target="$tgt" --no-heap -o "/tmp/zg_tp_unix_$tgt" testdata/target_profiles/use_unix 2>/tmp/tp_err.txt; then
++              echo "ERROR: expected unixonly to be excluded on --target=$tgt"
++              exit 1
++            fi
++            grep -q "build constraints exclude all Go files" /tmp/tp_err.txt
++          done
++          # Per-target file selection + runtime.GOOS/GOARCH across all 6 std profiles
++          ./bin/zerogo build --no-heap -o /tmp/zg_tp_linux_amd64 testdata/target_profiles/select_target
++          /tmp/zg_tp_linux_amd64
++          ./bin/zerogo build --target=linux-arm64 --no-heap -o /tmp/zg_tp_linux_arm64 testdata/target_profiles/select_target
++          file /tmp/zg_tp_linux_arm64 | grep -q "ARM aarch64"
++          ./bin/zerogo build --target=linux-riscv64 --no-heap -o /tmp/zg_tp_linux_rv64 testdata/target_profiles/select_target
++          file /tmp/zg_tp_linux_rv64 | grep -q "RISC-V"
++          ./bin/zerogo build --target=rp2040 --no-heap -o /tmp/zg_tp_rp2040.uf2 testdata/target_profiles/select_target
++          test -s /tmp/zg_tp_rp2040.uf2
++          ./bin/zerogo build --target=avr --no-heap -o /tmp/zg_tp_avr.hex testdata/target_profiles/select_target
++          grep -q "^:00000001FF$" /tmp/zg_tp_avr.hex
++          ./bin/zerogo build --target=wasm32 --no-heap -o /tmp/zg_tp_wasm.wasm testdata/target_profiles/select_target
++          node -e '
++            const fs = require("fs");
++            const mod = new WebAssembly.Module(fs.readFileSync("/tmp/zg_tp_wasm.wasm"));
++            const inst = new WebAssembly.Instance(mod, {});
++            const got = inst.exports.selected();
++            if (got !== 104n) { throw new Error("expected 104n (wasip1/wasm), got " + got); }
++            console.log("Wasm32 target profile selected() =", got.toString());
++          '
++
++      - name: Cross-compile Windows x86-64 PE32+ binaries & zerogo.exe for native Windows verification
++        run: |
++          set -euo pipefail
++          mkdir -p win-dist
++          finc build --target=windows_amd64 -o win-dist/zerogo.exe .
++          for src in \
++            examples/hello.go \
++            examples/fib.go \
++            examples/quicksort.go \
++            examples/shapes \
++            examples/bibop_cache.go \
++            examples/linear_drop.go \
++            examples/stdlib_demo.go \
++            testdata/region_reuse_stage0.go \
++            testdata/stage3_ctor_bufio.go \
++            testdata/stage3_iface_writestring.go \
++            testdata/stage5_abi_semantics.go \
++            testdata/corpus/expr_parser.go \
++            testdata/corpus/graph_cache.go \
++            testdata/corpus/holdout_zeroheap_hash.go; do
++            name=$(basename "$src" .go)
++            ./bin/zerogo build --target=windows-amd64 -o "win-dist/${name}.exe" "$src"
++            file "win-dist/${name}.exe" | grep -q "PE32+"
++          done
++
++      - name: Upload Windows PE32+ binaries
++        uses: actions/upload-artifact@v4
++        with:
++          name: windows-pe32-bins
++          path: win-dist/
++          retention-days: 1
++
++  windows-pe32-verify:
++    runs-on: windows-latest
++    needs: build-and-test
++    steps:
++      - uses: actions/checkout@v4
++
++      - name: Setup Go 1.27.5 on Windows
++        uses: actions/setup-go@v5
++        with:
++          go-version: "1.27.5"
++
++      - name: Download Windows PE32+ binaries
++        uses: actions/download-artifact@v4
++        with:
++          name: windows-pe32-bins
++          path: win-dist
++
++      - name: Execute all 14 ZeroGo PE32+ .exe binaries natively on Windows x64 vs Go 1.27.5
++        shell: python
++        run: |
++          import subprocess, sys
++          from pathlib import Path
++
++          cases = [
++              "examples/hello.go",
++              "examples/fib.go",
++              "examples/quicksort.go",
++              "examples/shapes",
++              "examples/bibop_cache.go",
++              "examples/linear_drop.go",
++              "examples/stdlib_demo.go",
++              "testdata/region_reuse_stage0.go",
++              "testdata/stage3_ctor_bufio.go",
++              "testdata/stage3_iface_writestring.go",
++              "testdata/stage5_abi_semantics.go",
++              "testdata/corpus/expr_parser.go",
++              "testdata/corpus/graph_cache.go",
++              "testdata/corpus/holdout_zeroheap_hash.go",
++          ]
++          for src in cases:
++              name = Path(src).stem
++              exe = Path("win-dist") / f"{name}.exe"
++              go_cmd = (["go", "run"] + sorted(str(p) for p in Path(src).glob("*.go"))) if Path(src).is_dir() else ["go", "run", src]
++              r_go = subprocess.run(go_cmd, capture_output=True, text=True, timeout=60, check=True)
++              r_zg = subprocess.run([str(exe)], capture_output=True, text=True, timeout=20, check=True)
++              out_go = (r_go.stdout + r_go.stderr).replace("\r\n", "\n")
++              out_zg = (r_zg.stdout + r_zg.stderr).replace("\r\n", "\n")
++              if out_go != out_zg:
++                  print(f"MISMATCH on {src}:\nGO:\n{out_go!r}\nZG:\n{out_zg!r}", file=sys.stderr)
++                  sys.exit(1)
++              print(f"PASS Windows x64 PE32+: {src} ({exe.stat().st_size} B) == Go 1.27.5")
++
++          # Also verify standalone zerogo.exe running natively on Windows x64!
++          r_ver = subprocess.run(["win-dist/zerogo.exe", "version"], capture_output=True, text=True, timeout=20, check=True)
++          print("Native zerogo.exe:", r_ver.stdout.strip())
++          subprocess.run(["win-dist/zerogo.exe", "build", "--target=windows-amd64", "-o", "win-dist/self_hello.exe", "examples/hello.go"], check=True, timeout=60)
++          r_self = subprocess.run(["win-dist/self_hello.exe"], capture_output=True, text=True, timeout=15, check=True)
++          assert "Hello from ZeroGo!" in r_self.stdout, f"Unexpected self_hello output: {r_self.stdout!r}"
++          subprocess.run(["win-dist/zerogo.exe", "build", "--target=windows-amd64", "--no-heap", "-o", "win-dist/self_reg.exe", "testdata/region_reuse_stage0.go"], check=True, timeout=60)
++          r_reg = subprocess.run(["win-dist/self_reg.exe"], capture_output=True, text=True, timeout=15, check=True)
++          assert r_reg.stdout.strip() != "", "Unexpected empty output from self_reg.exe"
++          print("PASS Native Windows zerogo.exe self-hosted build (hello.go + --no-heap region_reuse) + execution!")
+diff --git a/examples/avr_blink.go b/targets-acceptance/examples/avr_blink.go
+similarity index 100%
+rename from examples/avr_blink.go
+rename to targets-acceptance/examples/avr_blink.go
+diff --git a/examples/bibop_cache.go b/targets-acceptance/examples/bibop_cache.go
+similarity index 100%
+rename from examples/bibop_cache.go
+rename to targets-acceptance/examples/bibop_cache.go
+diff --git a/examples/closures_and_encoding.go b/targets-acceptance/examples/closures_and_encoding.go
+similarity index 100%
+rename from examples/closures_and_encoding.go
+rename to targets-acceptance/examples/closures_and_encoding.go
+diff --git a/examples/echo_server/go.mod b/targets-acceptance/examples/echo_server/go.mod
+similarity index 100%
+rename from examples/echo_server/go.mod
+rename to targets-acceptance/examples/echo_server/go.mod
+diff --git a/examples/echo_server/go.sum b/targets-acceptance/examples/echo_server/go.sum
+similarity index 100%
+rename from examples/echo_server/go.sum
+rename to targets-acceptance/examples/echo_server/go.sum
+diff --git a/examples/echo_server/main.go b/targets-acceptance/examples/echo_server/main.go
+similarity index 100%
+rename from examples/echo_server/main.go
+rename to targets-acceptance/examples/echo_server/main.go
+diff --git a/examples/echo_server/vendor/golang.org/x/sync/LICENSE b/targets-acceptance/examples/echo_server/vendor/golang.org/x/sync/LICENSE
+similarity index 100%
+rename from examples/echo_server/vendor/golang.org/x/sync/LICENSE
+rename to targets-acceptance/examples/echo_server/vendor/golang.org/x/sync/LICENSE
+diff --git a/examples/echo_server/vendor/golang.org/x/sync/PATENTS b/targets-acceptance/examples/echo_server/vendor/golang.org/x/sync/PATENTS
+similarity index 100%
+rename from examples/echo_server/vendor/golang.org/x/sync/PATENTS
+rename to targets-acceptance/examples/echo_server/vendor/golang.org/x/sync/PATENTS
+diff --git a/examples/echo_server/vendor/golang.org/x/sync/errgroup/errgroup.go b/targets-acceptance/examples/echo_server/vendor/golang.org/x/sync/errgroup/errgroup.go
+similarity index 100%
+rename from examples/echo_server/vendor/golang.org/x/sync/errgroup/errgroup.go
+rename to targets-acceptance/examples/echo_server/vendor/golang.org/x/sync/errgroup/errgroup.go
+diff --git a/examples/echo_server/vendor/modules.txt b/targets-acceptance/examples/echo_server/vendor/modules.txt
+similarity index 100%
+rename from examples/echo_server/vendor/modules.txt
+rename to targets-acceptance/examples/echo_server/vendor/modules.txt
+diff --git a/examples/fib.go b/targets-acceptance/examples/fib.go
+similarity index 100%
+rename from examples/fib.go
+rename to targets-acceptance/examples/fib.go
+diff --git a/examples/file_cli_and_verify.go b/targets-acceptance/examples/file_cli_and_verify.go
+similarity index 100%
+rename from examples/file_cli_and_verify.go
+rename to targets-acceptance/examples/file_cli_and_verify.go
+diff --git a/examples/hello.go b/targets-acceptance/examples/hello.go
+similarity index 100%
+rename from examples/hello.go
+rename to targets-acceptance/examples/hello.go
+diff --git a/examples/iterators_and_crypto.go b/targets-acceptance/examples/iterators_and_crypto.go
+similarity index 100%
+rename from examples/iterators_and_crypto.go
+rename to targets-acceptance/examples/iterators_and_crypto.go
+diff --git a/examples/linear_drop.go b/targets-acceptance/examples/linear_drop.go
+similarity index 100%
+rename from examples/linear_drop.go
+rename to targets-acceptance/examples/linear_drop.go
+diff --git a/examples/methods_panic_and_csv.go b/targets-acceptance/examples/methods_panic_and_csv.go
+similarity index 100%
+rename from examples/methods_panic_and_csv.go
+rename to targets-acceptance/examples/methods_panic_and_csv.go
+diff --git a/examples/net_crypto_and_gzip.go b/targets-acceptance/examples/net_crypto_and_gzip.go
+similarity index 100%
+rename from examples/net_crypto_and_gzip.go
+rename to targets-acceptance/examples/net_crypto_and_gzip.go
+diff --git a/examples/quicksort.go b/targets-acceptance/examples/quicksort.go
+similarity index 100%
+rename from examples/quicksort.go
+rename to targets-acceptance/examples/quicksort.go
+diff --git a/examples/rp2040_blink.go b/targets-acceptance/examples/rp2040_blink.go
+similarity index 100%
+rename from examples/rp2040_blink.go
+rename to targets-acceptance/examples/rp2040_blink.go
+diff --git a/examples/shapes/main.go b/targets-acceptance/examples/shapes/main.go
+similarity index 100%
+rename from examples/shapes/main.go
+rename to targets-acceptance/examples/shapes/main.go
+diff --git a/examples/shapes/shapes.go b/targets-acceptance/examples/shapes/shapes.go
+similarity index 100%
+rename from examples/shapes/shapes.go
+rename to targets-acceptance/examples/shapes/shapes.go
+diff --git a/examples/stdlib_demo.go b/targets-acceptance/examples/stdlib_demo.go
+similarity index 100%
+rename from examples/stdlib_demo.go
+rename to targets-acceptance/examples/stdlib_demo.go
+diff --git a/examples/upstream_stdlib.go b/targets-acceptance/examples/upstream_stdlib.go
+similarity index 100%
+rename from examples/upstream_stdlib.go
+rename to targets-acceptance/examples/upstream_stdlib.go
+diff --git a/.github/workflows/release.yml b/targets-acceptance/release-old-path.yml
+similarity index 100%
+rename from .github/workflows/release.yml
+rename to targets-acceptance/release-old-path.yml
+diff --git a/scripts/check_shared_fiber.py b/targets-acceptance/scripts/check_shared_fiber.py
+similarity index 100%
+rename from scripts/check_shared_fiber.py
+rename to targets-acceptance/scripts/check_shared_fiber.py
+diff --git a/scripts/check_stage5_corpus.py b/targets-acceptance/scripts/check_stage5_corpus.py
+similarity index 100%
+rename from scripts/check_stage5_corpus.py
+rename to targets-acceptance/scripts/check_stage5_corpus.py
+diff --git a/scripts/check_std_examples.py b/targets-acceptance/scripts/check_std_examples.py
+similarity index 100%
+rename from scripts/check_std_examples.py
+rename to targets-acceptance/scripts/check_std_examples.py
+diff --git a/scripts/check_studio_html.py b/targets-acceptance/scripts/check_studio_html.py
+similarity index 100%
+rename from scripts/check_studio_html.py
+rename to targets-acceptance/scripts/check_studio_html.py
+diff --git a/scripts/fuzz_diff.py b/targets-acceptance/scripts/fuzz_diff.py
+similarity index 100%
+rename from scripts/fuzz_diff.py
+rename to targets-acceptance/scripts/fuzz_diff.py
+diff --git a/scripts/receipt.py b/targets-acceptance/scripts/receipt.py
+similarity index 100%
+rename from scripts/receipt.py
+rename to targets-acceptance/scripts/receipt.py
+diff --git a/scripts/sandbox_run.py b/targets-acceptance/scripts/sandbox_run.py
+similarity index 100%
+rename from scripts/sandbox_run.py
+rename to targets-acceptance/scripts/sandbox_run.py
+diff --git a/testdata/args_env_large.go b/targets-acceptance/testdata/args_env_large.go
+similarity index 100%
+rename from testdata/args_env_large.go
+rename to targets-acceptance/testdata/args_env_large.go
+diff --git a/testdata/atomic_pool.go b/targets-acceptance/testdata/atomic_pool.go
+similarity index 100%
+rename from testdata/atomic_pool.go
+rename to targets-acceptance/testdata/atomic_pool.go
+diff --git a/testdata/big_time_csv.go b/targets-acceptance/testdata/big_time_csv.go
+similarity index 100%
+rename from testdata/big_time_csv.go
+rename to targets-acceptance/testdata/big_time_csv.go
+diff --git a/testdata/binary.go b/targets-acceptance/testdata/binary.go
+similarity index 100%
+rename from testdata/binary.go
+rename to targets-acceptance/testdata/binary.go
+diff --git a/testdata/builder.go b/targets-acceptance/testdata/builder.go
+similarity index 100%
+rename from testdata/builder.go
+rename to targets-acceptance/testdata/builder.go
+diff --git a/testdata/complex.go b/targets-acceptance/testdata/complex.go
+similarity index 100%
+rename from testdata/complex.go
+rename to targets-acceptance/testdata/complex.go
+diff --git a/testdata/complex_format.go b/targets-acceptance/testdata/complex_format.go
+similarity index 100%
+rename from testdata/complex_format.go
+rename to targets-acceptance/testdata/complex_format.go
+diff --git a/testdata/context_hmac_reflectlite.go b/targets-acceptance/testdata/context_hmac_reflectlite.go
+similarity index 100%
+rename from testdata/context_hmac_reflectlite.go
+rename to targets-acceptance/testdata/context_hmac_reflectlite.go
+diff --git a/testdata/corpus/cli_logparse.go b/targets-acceptance/testdata/corpus/cli_logparse.go
+similarity index 100%
+rename from testdata/corpus/cli_logparse.go
+rename to targets-acceptance/testdata/corpus/cli_logparse.go
+diff --git a/testdata/corpus/expr_parser.go b/targets-acceptance/testdata/corpus/expr_parser.go
+similarity index 100%
+rename from testdata/corpus/expr_parser.go
+rename to targets-acceptance/testdata/corpus/expr_parser.go
+diff --git a/testdata/corpus/graph_cache.go b/targets-acceptance/testdata/corpus/graph_cache.go
+similarity index 100%
+rename from testdata/corpus/graph_cache.go
+rename to targets-acceptance/testdata/corpus/graph_cache.go
+diff --git a/testdata/corpus/holdout_frame_codec.go b/targets-acceptance/testdata/corpus/holdout_frame_codec.go
+similarity index 100%
+rename from testdata/corpus/holdout_frame_codec.go
+rename to targets-acceptance/testdata/corpus/holdout_frame_codec.go
+diff --git a/testdata/corpus/holdout_mapreduce.go b/targets-acceptance/testdata/corpus/holdout_mapreduce.go
+similarity index 100%
+rename from testdata/corpus/holdout_mapreduce.go
+rename to targets-acceptance/testdata/corpus/holdout_mapreduce.go
+diff --git a/testdata/corpus/holdout_zeroheap_hash.go b/targets-acceptance/testdata/corpus/holdout_zeroheap_hash.go
+similarity index 100%
+rename from testdata/corpus/holdout_zeroheap_hash.go
+rename to targets-acceptance/testdata/corpus/holdout_zeroheap_hash.go
+diff --git a/testdata/corpus/kv_service.go b/targets-acceptance/testdata/corpus/kv_service.go
+similarity index 100%
+rename from testdata/corpus/kv_service.go
+rename to targets-acceptance/testdata/corpus/kv_service.go
+diff --git a/testdata/corpus/stream_etl.go b/targets-acceptance/testdata/corpus/stream_etl.go
+similarity index 100%
+rename from testdata/corpus/stream_etl.go
+rename to targets-acceptance/testdata/corpus/stream_etl.go
+diff --git a/testdata/fiber/host.fc b/targets-acceptance/testdata/fiber/host.fc
+similarity index 100%
+rename from testdata/fiber/host.fc
+rename to targets-acceptance/testdata/fiber/host.fc
+diff --git a/testdata/fiber/worker.go b/targets-acceptance/testdata/fiber/worker.go
+similarity index 100%
+rename from testdata/fiber/worker.go
+rename to targets-acceptance/testdata/fiber/worker.go
+diff --git a/testdata/fiber/worker_mix.go b/targets-acceptance/testdata/fiber/worker_mix.go
+similarity index 100%
+rename from testdata/fiber/worker_mix.go
+rename to targets-acceptance/testdata/fiber/worker_mix.go
+diff --git a/testdata/file_imports/a.go b/targets-acceptance/testdata/file_imports/a.go
+similarity index 100%
+rename from testdata/file_imports/a.go
+rename to targets-acceptance/testdata/file_imports/a.go
+diff --git a/testdata/file_imports/b.go b/targets-acceptance/testdata/file_imports/b.go
+similarity index 100%
+rename from testdata/file_imports/b.go
+rename to targets-acceptance/testdata/file_imports/b.go
+diff --git a/testdata/file_imports/go.mod b/targets-acceptance/testdata/file_imports/go.mod
+similarity index 100%
+rename from testdata/file_imports/go.mod
+rename to targets-acceptance/testdata/file_imports/go.mod
+diff --git a/testdata/file_imports/internal/json/enc.go b/targets-acceptance/testdata/file_imports/internal/json/enc.go
+similarity index 100%
+rename from testdata/file_imports/internal/json/enc.go
+rename to targets-acceptance/testdata/file_imports/internal/json/enc.go
+diff --git a/testdata/generic_sizes.go b/targets-acceptance/testdata/generic_sizes.go
+similarity index 100%
+rename from testdata/generic_sizes.go
+rename to targets-acceptance/testdata/generic_sizes.go
+diff --git a/testdata/go_call_args.go b/targets-acceptance/testdata/go_call_args.go
+similarity index 100%
+rename from testdata/go_call_args.go
+rename to targets-acceptance/testdata/go_call_args.go
+diff --git a/testdata/hash_registry.go b/targets-acceptance/testdata/hash_registry.go
+similarity index 100%
+rename from testdata/hash_registry.go
+rename to targets-acceptance/testdata/hash_registry.go
+diff --git a/testdata/indexed_literals.go b/targets-acceptance/testdata/indexed_literals.go
+similarity index 100%
+rename from testdata/indexed_literals.go
+rename to targets-acceptance/testdata/indexed_literals.go
+diff --git a/testdata/initializers.go b/targets-acceptance/testdata/initializers.go
+similarity index 100%
+rename from testdata/initializers.go
+rename to targets-acceptance/testdata/initializers.go
+diff --git a/testdata/json_fmt_sync_godebug.go b/targets-acceptance/testdata/json_fmt_sync_godebug.go
+similarity index 100%
+rename from testdata/json_fmt_sync_godebug.go
+rename to targets-acceptance/testdata/json_fmt_sync_godebug.go
+diff --git a/testdata/large_syntax/go.mod b/targets-acceptance/testdata/large_syntax/go.mod
+similarity index 100%
+rename from testdata/large_syntax/go.mod
+rename to targets-acceptance/testdata/large_syntax/go.mod
+diff --git a/testdata/large_syntax/main.go b/targets-acceptance/testdata/large_syntax/main.go
+similarity index 100%
+rename from testdata/large_syntax/main.go
+rename to targets-acceptance/testdata/large_syntax/main.go
+diff --git a/testdata/large_syntax/table.go b/targets-acceptance/testdata/large_syntax/table.go
+similarity index 100%
+rename from testdata/large_syntax/table.go
+rename to targets-acceptance/testdata/large_syntax/table.go
+diff --git a/testdata/literal_keys.go b/targets-acceptance/testdata/literal_keys.go
+similarity index 100%
+rename from testdata/literal_keys.go
+rename to targets-acceptance/testdata/literal_keys.go
+diff --git a/testdata/long_chains.go b/targets-acceptance/testdata/long_chains.go
+similarity index 100%
+rename from testdata/long_chains.go
+rename to targets-acceptance/testdata/long_chains.go
+diff --git a/testdata/maps_json.go b/targets-acceptance/testdata/maps_json.go
+similarity index 100%
+rename from testdata/maps_json.go
+rename to targets-acceptance/testdata/maps_json.go
+diff --git a/testdata/netip_rand_os_net.go b/targets-acceptance/testdata/netip_rand_os_net.go
+similarity index 100%
+rename from testdata/netip_rand_os_net.go
+rename to targets-acceptance/testdata/netip_rand_os_net.go
+diff --git a/testdata/once.go b/targets-acceptance/testdata/once.go
+similarity index 100%
+rename from testdata/once.go
+rename to targets-acceptance/testdata/once.go
+diff --git a/testdata/parity/loop_buf.fc b/targets-acceptance/testdata/parity/loop_buf.fc
+similarity index 100%
+rename from testdata/parity/loop_buf.fc
+rename to targets-acceptance/testdata/parity/loop_buf.fc
+diff --git a/testdata/parity/loop_buf.go b/targets-acceptance/testdata/parity/loop_buf.go
+similarity index 100%
+rename from testdata/parity/loop_buf.go
+rename to targets-acceptance/testdata/parity/loop_buf.go
+diff --git a/testdata/parity/req_handle.fc b/targets-acceptance/testdata/parity/req_handle.fc
+similarity index 100%
+rename from testdata/parity/req_handle.fc
+rename to targets-acceptance/testdata/parity/req_handle.fc
+diff --git a/testdata/parity/req_handle.go b/targets-acceptance/testdata/parity/req_handle.go
+similarity index 100%
+rename from testdata/parity/req_handle.go
+rename to targets-acceptance/testdata/parity/req_handle.go
+diff --git a/testdata/parity/ret_obj.fc b/targets-acceptance/testdata/parity/ret_obj.fc
+similarity index 100%
+rename from testdata/parity/ret_obj.fc
+rename to targets-acceptance/testdata/parity/ret_obj.fc
+diff --git a/testdata/parity/ret_obj.go b/targets-acceptance/testdata/parity/ret_obj.go
+similarity index 100%
+rename from testdata/parity/ret_obj.go
+rename to targets-acceptance/testdata/parity/ret_obj.go
+diff --git a/testdata/parity/shared_graph.fc b/targets-acceptance/testdata/parity/shared_graph.fc
+similarity index 100%
+rename from testdata/parity/shared_graph.fc
+rename to targets-acceptance/testdata/parity/shared_graph.fc
+diff --git a/testdata/parity/shared_graph.go b/targets-acceptance/testdata/parity/shared_graph.go
+similarity index 100%
+rename from testdata/parity/shared_graph.go
+rename to targets-acceptance/testdata/parity/shared_graph.go
+diff --git a/testdata/parity/transfer_res.fc b/targets-acceptance/testdata/parity/transfer_res.fc
+similarity index 100%
+rename from testdata/parity/transfer_res.fc
+rename to targets-acceptance/testdata/parity/transfer_res.fc
+diff --git a/testdata/parity/transfer_res.go b/targets-acceptance/testdata/parity/transfer_res.go
+similarity index 100%
+rename from testdata/parity/transfer_res.go
+rename to targets-acceptance/testdata/parity/transfer_res.go
+diff --git a/testdata/pem_error.go b/targets-acceptance/testdata/pem_error.go
+similarity index 100%
+rename from testdata/pem_error.go
+rename to targets-acceptance/testdata/pem_error.go
+diff --git a/testdata/regexp_captures.go b/targets-acceptance/testdata/regexp_captures.go
+similarity index 100%
+rename from testdata/regexp_captures.go
+rename to targets-acceptance/testdata/regexp_captures.go
+diff --git a/testdata/region_context_sensitive.go b/targets-acceptance/testdata/region_context_sensitive.go
+similarity index 100%
+rename from testdata/region_context_sensitive.go
+rename to targets-acceptance/testdata/region_context_sensitive.go
+diff --git a/testdata/region_early_exits.go b/targets-acceptance/testdata/region_early_exits.go
+similarity index 100%
+rename from testdata/region_early_exits.go
+rename to targets-acceptance/testdata/region_early_exits.go
+diff --git a/testdata/region_reuse_negative.go b/targets-acceptance/testdata/region_reuse_negative.go
+similarity index 100%
+rename from testdata/region_reuse_negative.go
+rename to targets-acceptance/testdata/region_reuse_negative.go
+diff --git a/testdata/region_reuse_stage0.go b/targets-acceptance/testdata/region_reuse_stage0.go
+similarity index 100%
+rename from testdata/region_reuse_stage0.go
+rename to targets-acceptance/testdata/region_reuse_stage0.go
+diff --git a/testdata/select_pipe.go b/targets-acceptance/testdata/select_pipe.go
+similarity index 100%
+rename from testdata/select_pipe.go
+rename to targets-acceptance/testdata/select_pipe.go
+diff --git a/testdata/split_init/a.go b/targets-acceptance/testdata/split_init/a.go
+similarity index 100%
+rename from testdata/split_init/a.go
+rename to targets-acceptance/testdata/split_init/a.go
+diff --git a/testdata/split_init/b.go b/targets-acceptance/testdata/split_init/b.go
+similarity index 100%
+rename from testdata/split_init/b.go
+rename to targets-acceptance/testdata/split_init/b.go
+diff --git a/testdata/split_init/c.go b/targets-acceptance/testdata/split_init/c.go
+similarity index 100%
+rename from testdata/split_init/c.go
+rename to targets-acceptance/testdata/split_init/c.go
+diff --git a/testdata/split_init/go.mod b/targets-acceptance/testdata/split_init/go.mod
+similarity index 100%
+rename from testdata/split_init/go.mod
+rename to targets-acceptance/testdata/split_init/go.mod
+diff --git a/testdata/stage3_ctor_bufio.go b/targets-acceptance/testdata/stage3_ctor_bufio.go
+similarity index 100%
+rename from testdata/stage3_ctor_bufio.go
+rename to targets-acceptance/testdata/stage3_ctor_bufio.go
+diff --git a/testdata/stage3_ctor_negative.go b/targets-acceptance/testdata/stage3_ctor_negative.go
+similarity index 100%
+rename from testdata/stage3_ctor_negative.go
+rename to targets-acceptance/testdata/stage3_ctor_negative.go
+diff --git a/testdata/stage3_iface_negative.go b/targets-acceptance/testdata/stage3_iface_negative.go
+similarity index 100%
+rename from testdata/stage3_iface_negative.go
+rename to targets-acceptance/testdata/stage3_iface_negative.go
+diff --git a/testdata/stage3_iface_writestring.go b/targets-acceptance/testdata/stage3_iface_writestring.go
+similarity index 100%
+rename from testdata/stage3_iface_writestring.go
+rename to targets-acceptance/testdata/stage3_iface_writestring.go
+diff --git a/testdata/stage3_panic_recover_negative.go b/targets-acceptance/testdata/stage3_panic_recover_negative.go
+similarity index 100%
+rename from testdata/stage3_panic_recover_negative.go
+rename to targets-acceptance/testdata/stage3_panic_recover_negative.go
+diff --git a/testdata/stage3_reach_const.go b/targets-acceptance/testdata/stage3_reach_const.go
+similarity index 100%
+rename from testdata/stage3_reach_const.go
+rename to targets-acceptance/testdata/stage3_reach_const.go
+diff --git a/testdata/stage3_reach_negative.go b/targets-acceptance/testdata/stage3_reach_negative.go
+similarity index 100%
+rename from testdata/stage3_reach_negative.go
+rename to targets-acceptance/testdata/stage3_reach_negative.go
+diff --git a/testdata/stage3_static_once_init.go b/targets-acceptance/testdata/stage3_static_once_init.go
+similarity index 100%
+rename from testdata/stage3_static_once_init.go
+rename to targets-acceptance/testdata/stage3_static_once_init.go
+diff --git a/testdata/stage3_static_once_negative.go b/targets-acceptance/testdata/stage3_static_once_negative.go
+similarity index 100%
+rename from testdata/stage3_static_once_negative.go
+rename to targets-acceptance/testdata/stage3_static_once_negative.go
+diff --git a/testdata/stage4_chan_lifetime_negative.go b/targets-acceptance/testdata/stage4_chan_lifetime_negative.go
+similarity index 100%
+rename from testdata/stage4_chan_lifetime_negative.go
+rename to targets-acceptance/testdata/stage4_chan_lifetime_negative.go
+diff --git a/testdata/stage4_mn_parallel.go b/targets-acceptance/testdata/stage4_mn_parallel.go
+similarity index 100%
+rename from testdata/stage4_mn_parallel.go
+rename to targets-acceptance/testdata/stage4_mn_parallel.go
+diff --git a/testdata/stage5_abi_semantics.go b/targets-acceptance/testdata/stage5_abi_semantics.go
+similarity index 100%
+rename from testdata/stage5_abi_semantics.go
+rename to targets-acceptance/testdata/stage5_abi_semantics.go
+diff --git a/testdata/syscall_linux_amd64.go b/targets-acceptance/testdata/syscall_linux_amd64.go
+similarity index 100%
+rename from testdata/syscall_linux_amd64.go
+rename to targets-acceptance/testdata/syscall_linux_amd64.go
+diff --git a/testdata/target_profiles/go.mod b/targets-acceptance/testdata/target_profiles/go.mod
+similarity index 100%
+rename from testdata/target_profiles/go.mod
+rename to targets-acceptance/testdata/target_profiles/go.mod
+diff --git a/testdata/target_profiles/select_target/main.go b/targets-acceptance/testdata/target_profiles/select_target/main.go
+similarity index 100%
+rename from testdata/target_profiles/select_target/main.go
+rename to targets-acceptance/testdata/target_profiles/select_target/main.go
+diff --git a/testdata/target_profiles/select_target/target_avr.go b/targets-acceptance/testdata/target_profiles/select_target/target_avr.go
+similarity index 100%
+rename from testdata/target_profiles/select_target/target_avr.go
+rename to targets-acceptance/testdata/target_profiles/select_target/target_avr.go
+diff --git a/testdata/target_profiles/select_target/target_linux_amd64.go b/targets-acceptance/testdata/target_profiles/select_target/target_linux_amd64.go
+similarity index 100%
+rename from testdata/target_profiles/select_target/target_linux_amd64.go
+rename to targets-acceptance/testdata/target_profiles/select_target/target_linux_amd64.go
+diff --git a/testdata/target_profiles/select_target/target_linux_arm64.go b/targets-acceptance/testdata/target_profiles/select_target/target_linux_arm64.go
+similarity index 100%
+rename from testdata/target_profiles/select_target/target_linux_arm64.go
+rename to targets-acceptance/testdata/target_profiles/select_target/target_linux_arm64.go
+diff --git a/testdata/target_profiles/select_target/target_linux_riscv64.go b/targets-acceptance/testdata/target_profiles/select_target/target_linux_riscv64.go
+similarity index 100%
+rename from testdata/target_profiles/select_target/target_linux_riscv64.go
+rename to targets-acceptance/testdata/target_profiles/select_target/target_linux_riscv64.go
+diff --git a/testdata/target_profiles/select_target/target_rp2040.go b/targets-acceptance/testdata/target_profiles/select_target/target_rp2040.go
+similarity index 100%
+rename from testdata/target_profiles/select_target/target_rp2040.go
+rename to targets-acceptance/testdata/target_profiles/select_target/target_rp2040.go
+diff --git a/testdata/target_profiles/select_target/target_wasip1_wasm.go b/targets-acceptance/testdata/target_profiles/select_target/target_wasip1_wasm.go
+similarity index 100%
+rename from testdata/target_profiles/select_target/target_wasip1_wasm.go
+rename to targets-acceptance/testdata/target_profiles/select_target/target_wasip1_wasm.go
+diff --git a/testdata/target_profiles/unixonly/u.go b/targets-acceptance/testdata/target_profiles/unixonly/u.go
+similarity index 100%
+rename from testdata/target_profiles/unixonly/u.go
+rename to targets-acceptance/testdata/target_profiles/unixonly/u.go
+diff --git a/testdata/target_profiles/use_unix/main.go b/targets-acceptance/testdata/target_profiles/use_unix/main.go
+similarity index 100%
+rename from testdata/target_profiles/use_unix/main.go
+rename to targets-acceptance/testdata/target_profiles/use_unix/main.go
+diff --git a/testdata/type_identity/a/a.go b/targets-acceptance/testdata/type_identity/a/a.go
+similarity index 100%
+rename from testdata/type_identity/a/a.go
+rename to targets-acceptance/testdata/type_identity/a/a.go
+diff --git a/testdata/type_identity/b/b.go b/targets-acceptance/testdata/type_identity/b/b.go
+similarity index 100%
+rename from testdata/type_identity/b/b.go
+rename to targets-acceptance/testdata/type_identity/b/b.go
+diff --git a/testdata/type_identity/go.mod b/targets-acceptance/testdata/type_identity/go.mod
+similarity index 100%
+rename from testdata/type_identity/go.mod
+rename to targets-acceptance/testdata/type_identity/go.mod
+diff --git a/testdata/type_identity/main.go b/targets-acceptance/testdata/type_identity/main.go
+similarity index 100%
+rename from testdata/type_identity/main.go
+rename to targets-acceptance/testdata/type_identity/main.go
+diff --git a/testdata/type_identity/pragma/p.go b/targets-acceptance/testdata/type_identity/pragma/p.go
+similarity index 100%
+rename from testdata/type_identity/pragma/p.go
+rename to targets-acceptance/testdata/type_identity/pragma/p.go
+diff --git a/testdata/zero_heap_control.go b/targets-acceptance/testdata/zero_heap_control.go
+similarity index 100%
+rename from testdata/zero_heap_control.go
+rename to targets-acceptance/testdata/zero_heap_control.go
+diff --git a/testdata/zfiber_const_slots.go b/targets-acceptance/testdata/zfiber_const_slots.go
+similarity index 100%
+rename from testdata/zfiber_const_slots.go
+rename to targets-acceptance/testdata/zfiber_const_slots.go

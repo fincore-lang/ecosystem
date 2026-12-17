@@ -1,0 +1,51 @@
+# Resume: unit fcodegen/backend/x64#0
+
+
+
+## Done and passing
+- hm/x64/types.hmir: all types and constants of the package (commits de8e3bd, bfa441b).
+  Additions after de8e3bd: @x64.DynStr (bfa441b), @x64.MaxLEB128 (this commit, not yet
+  reported to the coordinator).
+- hm/x64/minst.hmir: State.Reset, dynBytesEq, appendDynStr, dynName (helper, not in the
+  original), FindOrAddDynSym, AddRodata, AddRodataStr, AddRodataAligned, AddRoFixup,
+  EnsureExtBlob, RoBaseForExtBlobs, TotalRoLen, NewLabel, EmitM, emit1, emit4, emit8,
+  addFixup, rex, IsSSE, emitRexFor, emitModRMReg, emitModRMDisp, encAluRR, encAluRI,
+  patchCalls. Tests in minst_test.hmir pass (7 with types_test). Bytes checked with GNU as 2.47
+  (hm/_work/x64-0/asmbytes.sh).
+- hm/_work/x64-0/check.sh (tests), check.sh --fmt (fixed point), check.sh --fmt --fix.
+  Dependencies: ir types 548d0df, frame types 0a898ef (no stub any more).
+
+## Half done
+- hm/x64/elf.hmir: put1, put2, put4, putBytesZ, putStrZ, putULEB128, putSLEB128 written.
+  elf_test.hmir: PutBytes and LEB128 pass. PutStrZ stops the run: the chain says
+  "High-MIR to Low-MIR | tested | failed | EvalVM gives another result". This looks like a
+  tool defect. Input: hm/_work/x64-0/findings/02-evalvm-differs-putstrz.input.hmir; the
+  delta script hm/_work/x64-0/dd.py reduced the test body (see the last output: two putStrZ
+  calls on one buffer, then a slice of it and putBytesZ). Next: reduce further (also the
+  callee bodies), write findings/02-*.md, and work around it (perhaps write the text through
+  a temporary slice, as @ir.BytesEqStr does) so that the other tests run.
+- fmt of elf.hmir and elf_test.hmir not yet run.
+
+## Not started (in this order)
+1. decode.hmir: decReadU32LE, decReadU64LE, decHasModRM, decImmBytes, DecodeX64Inst
+   (backend/x64/dual_decode.fc 36-207). Tests: decode bytes from GNU as.
+2. tv.hmir: noteTVSite, aluMOp, State.emitAlu. atomic.hmir: State.encodeAtomic (expected
+   bytes in TestAtomicEncodings, x64_test.fc:103).
+3. vm.hmir: X64VM.* and SibIsPlain, pattern. runtime.hmir: effectiveRegionInitBytes,
+   emitLoadRegionState, emitPushCallee, emitPopCallee, emitSpinLock, emitSpinUnlock.
+4. lower.hmir: LowerCtx.* and the small lower.fc functions; emitEntryWrapper; then
+   isle.hmir (ApplyISLERange, 290 lines), rt_fmt (emitFmtRuntime), rt_map (emitMapRuntime).
+- Windows-only, not ported (name in the report): emitWinProcArgs, wAluRI, wAluRR, wCallImp,
+  wCaseRI, wFdToHandle, wJcc, wJmp, wLbl, wLd, wLdW, wLea, wMovRI, wMovRR, wSt, wStW, wZext32.
+
+## Rules learned about the text
+- A call argument, a break or yield value, and the first operand must be a value (%x), not
+  a number or true/false. A call cannot be nested.
+- A statement `if` whose last statement is another `if` needs an explicit `yield`.
+- shr needs an unsigned type: shift signed values as u64 (see putSLEB128).
+- fmt puts all types first, sorted; new types belong in types.hmir.
+- Finding 01: field step after an index step fails when two named structs share a shape
+  (State.Lines vs @ir.FieldDef): use a typed pointer to the element.
+
+## Log
+hm/_work/x64-0/log.md (start 15:05, types 15:50).

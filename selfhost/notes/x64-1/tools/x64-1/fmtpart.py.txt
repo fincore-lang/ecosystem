@@ -1,0 +1,9 @@
+# Print the items of a formatted file whose names are in a given source file, in the
+# order of the formatted file. Usage: python3 -I fmtpart.py FORMATTED SOURCE
+import sys, os
+sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[0])))
+from hmitems import items
+names = set(k for k, _ in items(sys.argv[2]))
+for k, lines in items(sys.argv[1]):
+    if k in names:
+        sys.stdout.write(''.join(lines))

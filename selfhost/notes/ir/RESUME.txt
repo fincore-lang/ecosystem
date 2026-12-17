@@ -1,0 +1,49 @@
+# ir#0: where the work stopped (paused by the coordinator)
+
+## Done and passing
+
+- `ir/types.hmir`: all types and constants (commits 35961bb, 548d0df). Later additions in
+  this commit: FloatNorm, FingerprintAcc, F64* bit patterns, SemFloatSteps, NoIndex.
+- `ir/pool.hmir`, `ir/a_pool_test.hmir`: 6 of 6 tests pass (`_work/check.sh`).
+- Findings 01 to 05 in `_work/findings/`. 05 (copy of a text over 8 bytes) is sent to the
+  coordinator; the long-text test waits in `_work/blocked_test.hmir`.
+
+## Written, parse and check, but without tests yet
+
+- `ir/typetable.hmir` (LayoutX64, TypeTable.*, alignUp, hashTyKey, Intern*, AddFuncSig).
+- `ir/module.hmir` (Reset, AddGlobal, SetGlobalInitBytes, NewVal, consts, AddArg,
+  AddAllocSite, AddFunc, FuncParamVal, AddBlock, addEdge, Emit*, RecordLineage,
+  ComputeProofStepWitness, RecordProofStep, AddProofFlags).
+- `ir/semwalk.hmir` (OperandKindsOf, InstArgs, sem*, isFuncParamVal, Fingerprint).
+- `ir/inst.hmir` (OpName with a constant table of names).
+
+`zerogo test` checks a body only when the file has tests, so these may still have errors.
+
+## Exact next step
+
+1. Write `ir/b_types_test.hmir` (Reset sizes, InternPtr dedup, InternArray size 20 for 5 x
+   u32, InternClosure, AddFuncSig dedup, alignUp) and run `_work/check.sh`.
+2. Write `ir/c_module_test.hmir`: AddFunc/AddBlock/Emit/edges, EmitConstInt dedup,
+   EmitCall, EmitRet type, AddGlobal + SetGlobalInitBytes, const hash clear by Reset
+   (sparse 3000, bulk 5000, inconsistent after writing consts[3]), private bit +
+   IsConstPrivate, RecordProofStep chain + refl, AddProofFlags lineage count 1.
+3. Write `ir/d_semwalk_test.hmir`: buildWalk variants (struct replaced by InternArray,
+   because AddStruct is not on the list) must change Fingerprint; function order and an
+   unused constant must not; a rewrite x+0 -> copy changes Fingerprint; OpName.
+4. Use `_work/each.sh` to find a test that hides results (EvalVM mismatch or trap).
+5. Contracts asked by the coordinator: refined types on id parameters where cheap.
+6. Report: count functions with and without contracts; log in `_work/log.md`.
+
+## Tools of this clone
+
+`_work/check.sh` (concatenate and test, prints PASS/FAIL/TESTS), `_work/each.sh` (each
+test alone), `_work/one.py`, `_work/fixyield.py` (adds `yield` at the end of an `if`
+region), `_work/hoist.py` and `_work/hoistconv.py` (move nested expressions out of call
+arguments and first operands). All only rewrite my own files.
+
+## Rules learned about the text
+
+A call argument, a `yield`/`break` value and the first operand of an operation must be a
+value or a named constant (not a bare number, not a nested conversion). An `if` region
+must end with `yield`, `ret`, `next` or `break`. `const bits` takes only a number.
+`fmt` sorts types by name and drops blank lines.

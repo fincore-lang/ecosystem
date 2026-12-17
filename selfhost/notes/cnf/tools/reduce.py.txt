@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""reduce.py IN.hmir FUNC TEXT OUT.hmir: delete lines of function FUNC one at a time while the
+output of `zerogo test` still has TEXT. Writes the smallest file to OUT.hmir."""
+import subprocess, sys
+Z = "$HOME/projects/fincore-verify-text-main/zerogo/bin/zerogo"
+src, func, text, dst = sys.argv[1:5]
+lines = open(src).read().split("\n")
+def fails(ls):
+    open(dst + ".try.hmir", "w").write("\n".join(ls))
+    r = subprocess.run([Z, "test", dst + ".try.hmir"], capture_output=True, text=True, timeout=300)
+    return text in r.stdout + r.stderr
+assert fails(lines)
+changed = True
+while changed:
+    changed = False
+    i = 0
+    while i < len(lines):
+        if lines[i].startswith("func @") or lines[i] == "}" or lines[i] == "":
+            i += 1; continue
+        trial = lines[:i] + lines[i+1:]
+        if fails(trial):
+            lines = trial; changed = True
+        else:
+            i += 1
+open(dst, "w").write("\n".join(lines))

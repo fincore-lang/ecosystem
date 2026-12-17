@@ -1,0 +1,31 @@
+# In my own .hmir files: `%v: T = OP (convert.wrap E), R` with an arithmetic OP gets the
+# first operand as its own value `%cN: T = convert.wrap E`, because a nested conversion
+# cannot be the first operand (its type does not follow from its operands).
+import sys, re
+ARITH = 'add.wrap|sub.wrap|mul.wrap|bit_or|bit_and|bit_xor|shl|shr|div|rem'
+n = [0]
+def first_operand(s):
+    depth = 0
+    for i, ch in enumerate(s):
+        if ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+            if depth == 0:
+                return s[:i+1], s[i+1:]
+    return None, None
+for p in sys.argv[1:]:
+    out = []
+    for ln in open(p).read().split('\n'):
+        for _ in range(4):
+            m = re.match(r'^(\s*)(%\w+): (\w+) = (' + ARITH + r') (\(convert\.wrap .*)$', ln)
+            if not m:
+                break
+            ind, v, t, op, rest = m.groups()
+            a, tail = first_operand(rest)
+            n[0] += 1
+            c = '%%c%d' % n[0]
+            out.append('%s%s: %s = %s' % (ind, c, t, a[1:-1]))
+            ln = '%s%s: %s = %s %s%s' % (ind, v, t, op, c, tail)
+        out.append(ln)
+    open(p, 'w').write('\n'.join(out))

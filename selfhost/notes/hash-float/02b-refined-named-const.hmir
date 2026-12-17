@@ -1,0 +1,7 @@
+const @t.K: u32 = 16
+
+func @test.t.A() -> u8 {
+  %r: {u32 | ult(self, 32)} = const @t.K
+  if (eq %r, 16) { ret 0 }
+  ret 1
+}

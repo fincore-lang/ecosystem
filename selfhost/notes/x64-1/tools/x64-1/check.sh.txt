@@ -1,0 +1,31 @@
+#!/bin/bash
+# Concatenate dependencies, the functions of x64#0, stand-ins for x64#0 functions that do
+# not exist yet, and the files of x64#1; then run the tests (or fmt with --fmt).
+W=$(cd "$(dirname "$0")" && pwd)
+H=$(cd "$W/../.." && pwd)
+source $HOME/projects/fincore-verify-text-main/runs/env.sh >/dev/null 2>&1
+Z=$HOME/projects/fincore-verify-text-main/zerogo/bin/zerogo
+IR=$HOME/projects/fmir-hm-ir-main/hm/ir
+SF=$HOME/projects/fmir-hm-hash-float-main/hm/softfloat/softfloat.hmir
+FR=$HOME/projects/fcodegen-hm-opt-frame-main/hm/frame
+X0=$HOME/projects/fcodegen-hm-x64-0-main/hm/x64
+OUT=$W/all.hmir
+X0F=$(ls $X0/*.hmir | grep -v types.hmir | grep -v _test | sort)
+# Keep a stand-in only when x64#0 does not define the function yet.
+python3 -I $W/stubs.py $W/deps/x64-0-stubs.hmir $X0F > $W/deps/stubs-now.hmir
+MINE=$(ls $H/x64/*.hmir | grep -v _test | sort)
+TESTS=$(ls $H/x64/*_test.hmir 2>/dev/null | sort)
+cat $IR/types.hmir $IR/pool.hmir $IR/typetable.hmir $IR/module.hmir $SF \
+    $FR/types.hmir $FR/frame.hmir $FR/slots.hmir \
+    $X0/types.hmir $X0F $W/deps/stubs-now.hmir $MINE $TESTS > $OUT
+if [ "$1" = "--fmt" ]; then
+  $Z fmt $OUT > $W/fmt-all.hmir || exit 1
+  for f in $MINE $TESTS; do
+    python3 -I $W/fmtpart.py $W/fmt-all.hmir $f > $W/fmt-part.hmir
+    diff -q $W/fmt-part.hmir $f >/dev/null || { echo "NOT FIXED: $f"; diff $W/fmt-part.hmir $f | head -20; }
+  done
+  exit 0
+fi
+$Z test $OUT > $W/test.out 2>&1; rc=$?
+grep -v '^ *--- PASS' $W/test.out | head -40
+echo "PASS=$(grep -c -- '--- PASS' $W/test.out) FAIL=$(grep -c -- '--- FAIL' $W/test.out) TESTS=$(grep -c '^func @test\.' $OUT) MYTESTS=$(cat $TESTS /dev/null | grep -c '^func @test\.') rc=$rc"

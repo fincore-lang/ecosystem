@@ -1,0 +1,15 @@
+// Tests that need a text of more than 8 bytes (findings/05). Append to the package to run.
+// Two texts of 100 bytes that differ only in the last byte.
+const @irt.long: array(2, str) = ("0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789", "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456780")
+
+// A text longer than one piece of BytesEqStr is compared in all its pieces.
+func @test.ir.BytesEqStrLong() -> u8 effects [Alloc, State] {
+  %long: str = var_get @irt.long[0]
+  %other: str = var_get @irt.long[1]
+  %a: slice(u8) = call @irt.bytes(%long)
+  %same: bool = call @ir.BytesEqStr(%a, %long)
+  %diff: bool = call @ir.BytesEqStr(%a, %other)
+  if (and %same, (not %diff)) { ret 0 }
+  ret 1
+}
+

@@ -1,0 +1,20 @@
+const @p.t: array(1, str) = ("abcdef")
+
+func @p.first(%s: str, %lo: usize) -> u8 effects [Alloc, State] {
+  %hi: usize = field %s, 1
+  %piece: str = slice %s[%lo, %hi]
+  %n: usize = const 8
+  %buf: slice(u8) = new_slice %n, %n
+  %got: usize = copy %buf, %piece
+  %c: u8 = load (addr %buf[0])
+  ret %c
+}
+
+func @test.p.StrSliceParam() -> u8 effects [Alloc, State] {
+  %s: str = var_get @p.t[0]
+  %lo: usize = const 2
+  %c: u8 = call @p.first(%s, %lo)
+  %want: u8 = const 99
+  if (eq %c, %want) { ret 0 }
+  ret 1
+}

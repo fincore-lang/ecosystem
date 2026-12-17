@@ -1,0 +1,23 @@
+# 05: a copy of a text longer than 8 bytes gives another result in EvalVM
+
+Input: `05-str-copy-9.hmir` next to this file. `@p.last` copies the text "abcdefghi"
+(9 bytes, from a constant) into a new slice of its length and gives the last byte.
+
+Command: `zerogo test 05-str-copy-9.hmir`
+
+Got (no PASS or FAIL line, exit 1):
+
+```
+linux-amd64 x64 | High-MIR to Low-MIR | tested | failed | count 0 certificates 0 open 0 trusted 0 | EvalVM gives another result | not covered: other inputs; the lowering itself is trusted
+```
+
+Expected: `--- PASS: test.p.Long` (the last byte is "i", 105).
+
+The same test passes for texts of 6, 7 and 8 bytes and fails for 9, 12, 16, 17 and 40.
+`zerogo build --high-mir` refuses the file with the same line, so I could not see which
+side is wrong. Finding 04 (a slice of a text) is probably the same defect.
+
+Effect on `hm/ir`: the public functions keep the type `str` for names, as in the
+original. Every test uses texts of at most 8 bytes; a longer expected text is compared in
+pieces of 8 bytes. The tests that need a long text are in `hm/_work/blocked_test.hmir`
+and are not part of the package until this is fixed.

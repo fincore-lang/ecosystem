@@ -1,0 +1,43 @@
+# Resume: unit fmir/eval#0 (paused 2026-12-17)
+
+Check: `hm/_work/eval-0/check.sh` (tests), `check.sh --fmt [--write]` (fixed point of fmt).
+It builds all.hmir from the ir types, the ir functions listed in irfuncs.txt (taken one by one
+from the ir work copy), softfloat (work copy) and wait-*.hmir stubs, then our files.
+
+## Done and passing check
+- hm/eval/types.hmir: all types and constants (commit c199a11, coordinator told).
+- hm/eval/memory.hmir: Reset, textAt, outside, heapLive, readU64, writeU64, findHeapObj,
+  liveHeapCount. Passed the check with a placeholder test.
+- hm/eval/fiber.hmir: saveLimit, keep, keepFunc, park, unpark, fiberOf, freeFiber, funcOf,
+  contStart, contYield, contResume, contEnd, save, saveActive, restoreTo. Passed the check.
+
+## Half done
+- hm/eval/run.hmir: written completely (canonical, isFloatBin, signBit, floatBin, floatCmp,
+  wideOf, record, trap, status, unary, binary, compare, cast, alloca, region, heap, memory,
+  values, call, ret, exec, run, Run) but NOT checked yet.
+
+## Exact next step
+1. Add hm/_work/eval-0/wait-ir.hmir with a stub of `@ir.Module.Const(%m: ptr(@ir.Module),
+   %id: u32) -> i64` (load m.consts[id] when id < ConstCount, else 0) unless the ir author has
+   it by then; then add it to irfuncs.txt instead. Run check.sh and fix run.hmir.
+   Unverified syntax in run.hmir: `with %r.TrapCode, ...` in VM.Run; `break 0` / `break
+   @eval.TrapOOB` with a u8 loop in VM.memory; nested call arg `(field %ins.TypeID)`.
+   Rule seen: a convert cannot be nested where its type does not follow (call args, first
+   operand of add): give it a named value.
+2. Tests in hm/eval/eval_test.hmir: port vm_test.fc (5 tests) and semantic_test.fc (needs
+   Fingerprint, DiffModules, ValidateModule: mark waiting), plus one test per opcode group
+   (see the task). Build modules by hand from the types (stores into Module fields) where ir
+   builders are missing.
+3. fmt --write, commit, report to ~/projects/fincore-watch/reports/fmir-eval-0.md,
+   six-line message to the coordinator.
+
+## Findings to write (hm/_work/eval-0/findings/)
+- 01: an `if` region whose last statement is another statement `if` is refused ("a region has
+  no end"); workaround: an explicit `yield` after the inner if (fmt keeps it).
+- fmt names the length of VM.Mem @ir.MaxStrBytes (same value as VMMaxMem): known defect.
+
+## Waiting for
+- ir: Module.Const (eval); for tests Module.Reset, AddFunc, AddBlock, Emit*, NewVal,
+  FuncParamVal, AddGlobal, InternArray/InternPtr, StrPool.InternStr, ValidateModule,
+  Fingerprint, DiffModules.
+- softfloat: all needed functions exist in the work copy (not committed there yet).

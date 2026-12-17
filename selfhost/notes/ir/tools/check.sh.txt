@@ -1,0 +1,15 @@
+#!/bin/bash
+# Concatenate the package in dependency order and run the tests (or fmt with --fmt).
+D=$(cd "$(dirname "$0")/.." && pwd)
+Z=$HOME/projects/fincore-verify-text-main/zerogo/bin/zerogo
+OUT=$D/_work/ir-all.hmir
+cat $D/ir/types.hmir $(ls $D/ir/*.hmir | grep -v types.hmir | grep -v _test | sort) $(ls $D/ir/*_test.hmir 2>/dev/null | sort) > $OUT
+if [ "$1" = "--fmt" ]; then
+  for f in $D/ir/*.hmir; do
+    if [ "$f" = "$D/ir/types.hmir" ]; then $Z fmt $f | diff -q - $f >/dev/null || echo "NOT FIXED: $f"; fi
+  done
+  exit 0
+fi
+$Z test $OUT > $D/_work/test.out 2>&1; rc=$?
+cat $D/_work/test.out | grep -v '^--- PASS' | head -40
+echo "PASS=$(grep -c '^--- PASS' $D/_work/test.out) FAIL=$(grep -c '^--- FAIL' $D/_work/test.out) TESTS=$(grep -c '^func @test\.' $OUT) rc=$rc"

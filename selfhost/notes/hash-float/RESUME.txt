@@ -1,0 +1,16 @@
+# Resume (author C, wave 0)
+
+Done and passing (committed):
+- hm/blake3/blake3.hmir: 31/31 tests, fmt fixed point, chain passes (tests up to 2049 bytes).
+- hm/softfloat/softfloat.hmir: 24/24 tests (ported AgainstTheProcessor, Rules, Constants and
+  per-operation table tests), fmt fixed point, chain passes for all tests but the 600k checksum.
+- Findings 01-06 in hm/_work/findings, log in hm/_work/log.md.
+
+Half done: nothing in the files. I was about to add contracts to softfloat:
+`zeros(%x: {u64 | ne(self, 0)})`, `round(..., %man: {u64 | ule(@softfloat.Top, self)})`,
+`ToInt(..., %bits: {u32 | or(eq(self, @softfloat.Int32), eq(self, @softfloat.Int64))})`, with
+`refine` at every call site (list: grep "call @softfloat.zeros|round|ToInt").
+
+Next steps:
+1. Add the contracts above, run `hm/_work/run.sh softfloat/softfloat.hmir` (expect 24 PASS) and
+   `EXCLUDE=AgainstTheProcessor hm/_work/chain.sh softfloat/softfloat.hmir`.

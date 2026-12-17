@@ -1,0 +1,16 @@
+# 05 Low-MIR to instructions: no proof for `if (or p, q)` when p and q are results of calls
+
+Input: `05-or-of-call-results.hmir` (18 lines). Command: `zerogo test 05-or-of-call-results.hmir`.
+
+Got:
+
+    linux-amd64 x64 | Low-MIR to instructions | proven | failed | count 20 ... at cond_br | the next block
+    zerogo: the check has no proof that this   and(or(v73, v76), 255)
+    zerogo: is equal to                        or(v73, v76)
+
+Expected: the chain passes. A bool that a call returns is 0 or 1, so the mask with 255 changes
+nothing; the check does not know this fact about the result of a call.
+The same `or` of two comparisons (not calls) passes.
+
+Workaround: one `if` per call result (`if %p { ret true }` then `if %q { ret true }`).
+The same failure comes at `ret (or %lt, %eq)` with two call results ("at ret | the result").

@@ -1,0 +1,26 @@
+#!/bin/bash
+# Concatenate dependencies and the package in order, then run the tests (or fmt with --fmt).
+W=$(cd "$(dirname "$0")" && pwd)
+H=$(cd "$W/../.." && pwd)
+source $HOME/projects/fincore-verify-text-main/runs/env.sh >/dev/null 2>&1
+Z=$HOME/projects/fincore-verify-text-main/zerogo/bin/zerogo
+IR=$HOME/projects/fmir-hm-ir-main/hm/ir/types.hmir
+FRAME=${FRAME:-$HOME/projects/fcodegen-hm-opt-frame-main/hm/frame/types.hmir}
+OUT=$W/all.hmir
+cat $IR $FRAME $H/x64/types.hmir $(ls $H/x64/*.hmir | grep -v types.hmir | grep -v _test | sort) $(ls $H/x64/*_test.hmir 2>/dev/null | sort) > $OUT
+if [ "$1" = "--fmt" ]; then
+  # fmt needs the definitions above a file, so format the whole and keep the items of each file.
+  $Z fmt $OUT > $W/fmt-all.hmir || exit 1
+  for f in $H/x64/*.hmir; do
+    python3 -I $W/fmtpart.py $W/fmt-all.hmir $f > $W/fmt-part.hmir
+    # finding 01: the element type of State.Lines keeps its name by hand
+    sed -i 's/Lines: array(@x64.MaxLines, struct(u32, u32, u32))/Lines: array(@x64.MaxLines, @x64.LineEntry)/' $W/fmt-part.hmir
+    sed -i -e :a -e '/^\n*$/{$d;N;ba' -e '}' $W/fmt-part.hmir
+    if [ "$2" = "--fix" ]; then cp $W/fmt-part.hmir $f; continue; fi
+    diff -q $W/fmt-part.hmir $f >/dev/null || { echo "NOT FIXED: $f"; diff $W/fmt-part.hmir $f | head -10; }
+  done
+  exit 0
+fi
+$Z test $OUT > $W/test.out 2>&1; rc=$?
+grep -v '^ *--- PASS' $W/test.out | head -40
+echo "PASS=$(grep -c -- '--- PASS' $W/test.out) FAIL=$(grep -c -- '--- FAIL' $W/test.out) TESTS=$(grep -c '^func @test\.' $OUT) rc=$rc"

@@ -1,0 +1,23 @@
+# 01: a named constant cannot be negative
+
+Smallest input (`n.hmir`):
+
+```
+const @p.A: i64 = -100
+func @test.p.S() -> u8 {
+  %a: i64 = const @p.A
+  if (eq %a, -100) { ret 0 }
+  ret 1
+}
+```
+
+Command: `zerogo test n.hmir`
+
+Got: `n.hmir:1: a constant expression has no negative numbers`. The forms `0 - 100`,
+`sub 0, 100` and the two's complement `18446744073709551516` are refused too.
+
+Expected: `--- PASS: test.p.S`. A signed type has negative values with a meaning
+(AT_FDCWD = -100, the errors of Linux).
+
+Workaround: the constant holds the positive number and the code negates it
+(`sub.wrap 0, @profile.AtCwd`).

@@ -1,0 +1,6 @@
+func @test.t.A() -> u8 {
+  %z: array(4, u32) = zero
+  %e: u32 = elem %z[0]
+  if (eq %e, 0) { ret 0 }
+  ret 1
+}

@@ -1,0 +1,34 @@
+# highmir#0: where to resume
+
+## Done and passing
+- `hm/highmir/types.hmir`: all types and constants of the package. It passes `zerogo fmt`
+  (fixed point) and a probe test that allocates a Graph. Committed 28f6a66, interim message
+  sent to the coordinator. After that commit, result types were added at the end of the type
+  list: FoundU32, FoundU64, FoundName, Pair, Triple, CellAt (for functions with several
+  results). They are in the WIP commit and are not yet reported to the coordinator.
+- Findings: `hm/_work/highmir0/findings/01-shared-shape-loses-field-names.md` (workaround:
+  `%p: ptr(@highmir.Value) = addr %g.Values[%i]`, then field steps on %p) and `02-...`.
+
+## Half done (written, NOT yet run through fmt or tests)
+- `hm/highmir/int.hmir`: all 22 functions of int.fc on the list, plus helper arithEnd.
+- `hm/highmir/graph.hmir`: all 33 functions of graph.fc on the list, plus helper
+  Graph.findType (shared by Array, Rel, tasksOf).
+- `hm/highmir/aggregate.hmir`: all 11 functions of aggregate.fc on the list.
+- `hm/highmir/float.hmir`: all 5 functions of float.fc on the list.
+- No tests written yet.
+
+## Exact next step
+1. Write `hm/highmir/eval.hmir` (8 functions: boolU64, Interp.element, fits, lent, pred,
+   setElement, stop, Trace.add) and `isBoolOrInt` (validate.fc); int/aggregate/float call
+   Interp.stop and isBoolOrInt.
+2. Run `hm/_work/highmir0/check.sh` (concatenates ir types + highmir files, runs
+   `zerogo test`), fix syntax errors, then `zerogo fmt` each file to a fixed point.
+3. Write tests for int, graph, aggregate, float; port tests from highmir_test.fc.
+4. Continue with the remaining files of the list: `hm/_work/highmir0/members.txt`
+   (file, function); `hm/_work/highmir0/show.py FILE NAME...` prints the originals.
+
+## Notes
+- Effects clauses can be left out: fmt adds them.
+- A text literal cannot be nested: `%s: str = text "..."` then use %s.
+- Index of an array can be u32; bounds are checked at run time (trap).
+- Log: `hm/_work/highmir0/log.md`.

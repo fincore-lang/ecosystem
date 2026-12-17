@@ -1,0 +1,21 @@
+# Print the top-level items of a formatted file whose names are in a given source file.
+# An item starts at a line "const @", "type @" or "func @"; the comment lines just above it
+# belong to it. Usage: python3 -I fmtpart.py FORMATTED SOURCE
+import re, sys
+def items(path):
+    out, pend, cur = [], [], None
+    for line in open(path):
+        if line.startswith('//'):
+            pend.append(line); continue
+        m = re.match(r'(const|type|func) (@[\w.]+)', line)
+        if m:
+            cur = ((m.group(1), m.group(2)), pend + [line]); pend = []
+            out.append(cur); continue
+        if cur is None:
+            pend.append(line); continue
+        cur[1].append(line)
+    return out
+names = set(k for k, _ in items(sys.argv[2]))
+for k, lines in items(sys.argv[1]):
+    if k in names:
+        sys.stdout.write(''.join(lines))

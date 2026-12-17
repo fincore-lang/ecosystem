@@ -1,0 +1,24 @@
+# 04: a slice of a text from an offset above 0 gives another result in EvalVM
+
+Input: `04-str-slice.hmir` next to this file. The function `@p.first` takes
+`slice %s[%lo, %hi]` of the text "abcdef" with `%lo` = 2, copies it into a new slice and
+gives its first byte.
+
+Command: `zerogo test 04-str-slice.hmir`
+
+Got:
+
+```
+linux-amd64 x64 | High-MIR to Low-MIR | tested | failed | ... | EvalVM gives another result
+```
+
+and no PASS or FAIL line, exit 1.
+
+Expected: `--- PASS: test.p.StrSliceParam` (the first byte is "c", 99).
+
+With `%lo` = 0 the same test passes. A slice of a text taken in the function where the
+text comes from `var_get` fails even with `%lo` = 0 and `%hi` = the full length.
+
+Workaround in `hm/ir/pool.hmir`: no slice of a text. `BytesEqStr` copies the whole text
+into a new slice of its length and compares slices; `BufAppendStr` copies the text into a
+slice of the buffer (a copy takes at most the length of the destination).

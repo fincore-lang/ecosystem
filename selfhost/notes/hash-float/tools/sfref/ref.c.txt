@@ -1,0 +1,182 @@
+// Reference for the per-operation tests of hm/softfloat: the processor (SSE2 on x86-64) through
+// intrinsics, so that the operand order and the NaN bits are those of the instructions.
+// Usage: ref sum         -> the two checksums of the original test (must equal softfloat_ref.go)
+//        ref grid64|grid32 -> rows: a b add sub mul div cmp resize ti64 ti32 ti64rv ti32rv
+//        ref fromint     -> rows: v f64 f32
+#include <immintrin.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef uint64_t u64;
+static u64 bits64(double x) { u64 r; memcpy(&r, &x, 8); return r; }
+static double fl64(u64 b) { double r; memcpy(&r, &b, 8); return r; }
+static u64 bits32(float x) { uint32_t r; memcpy(&r, &x, 4); return r; }
+static float fl32(u64 b) { uint32_t v = (uint32_t)b; float r; memcpy(&r, &v, 4); return r; }
+
+static u64 add64(u64 a, u64 b) { return bits64(_mm_cvtsd_f64(_mm_add_sd(_mm_set_sd(fl64(a)), _mm_set_sd(fl64(b))))); }
+static u64 sub64(u64 a, u64 b) { return bits64(_mm_cvtsd_f64(_mm_sub_sd(_mm_set_sd(fl64(a)), _mm_set_sd(fl64(b))))); }
+static u64 mul64(u64 a, u64 b) { return bits64(_mm_cvtsd_f64(_mm_mul_sd(_mm_set_sd(fl64(a)), _mm_set_sd(fl64(b))))); }
+static u64 div64(u64 a, u64 b) { return bits64(_mm_cvtsd_f64(_mm_div_sd(_mm_set_sd(fl64(a)), _mm_set_sd(fl64(b))))); }
+static u64 add32(u64 a, u64 b) { return bits32(_mm_cvtss_f32(_mm_add_ss(_mm_set_ss(fl32(a)), _mm_set_ss(fl32(b))))); }
+static u64 sub32(u64 a, u64 b) { return bits32(_mm_cvtss_f32(_mm_sub_ss(_mm_set_ss(fl32(a)), _mm_set_ss(fl32(b))))); }
+static u64 mul32(u64 a, u64 b) { return bits32(_mm_cvtss_f32(_mm_mul_ss(_mm_set_ss(fl32(a)), _mm_set_ss(fl32(b))))); }
+static u64 div32(u64 a, u64 b) { return bits32(_mm_cvtss_f32(_mm_div_ss(_mm_set_ss(fl32(a)), _mm_set_ss(fl32(b))))); }
+static u64 narrow(u64 a) { return bits32(_mm_cvtss_f32(_mm_cvtsd_ss(_mm_setzero_ps(), _mm_set_sd(fl64(a))))); }
+static u64 widen(u64 a) { return bits64(_mm_cvtsd_f64(_mm_cvtss_sd(_mm_setzero_pd(), _mm_set_ss(fl32(a))))); }
+static u64 ti64_64(u64 a) { return (u64)_mm_cvttsd_si64(_mm_set_sd(fl64(a))); }
+static u64 ti32_64(u64 a) { return (u64)(int64_t)_mm_cvttsd_si32(_mm_set_sd(fl64(a))); }
+static u64 ti64_32(u64 a) { return (u64)_mm_cvttss_si64(_mm_set_ss(fl32(a))); }
+static u64 ti32_32(u64 a) { return (u64)(int64_t)_mm_cvttss_si32(_mm_set_ss(fl32(a))); }
+static u64 from64(u64 v) { return bits64(_mm_cvtsd_f64(_mm_cvtsi64_sd(_mm_setzero_pd(), (int64_t)v))); }
+static u64 from32(u64 v) { return bits32(_mm_cvtss_f32(_mm_cvtsi64_ss(_mm_setzero_ps(), (int64_t)v))); }
+
+// RISC-V fcvt with truncation: NaN gives the greatest integer, outside the range saturates.
+static u64 tirv(double x, int bits) {
+  double lim = ldexp(1.0, bits - 1);
+  int64_t max = bits == 64 ? INT64_MAX : INT32_MAX, min = bits == 64 ? INT64_MIN : INT32_MIN;
+  if (isnan(x)) return (u64)max;
+  double t = trunc(x);
+  if (t >= lim) return (u64)max;
+  if (t < -lim) return (u64)min;
+  return (u64)(int64_t)t;
+}
+
+static u64 state, sum;
+static u64 next(void) { state ^= state << 13; state ^= state >> 7; state ^= state << 17; return state * 0x2545F4914F6CDD1DULL; }
+static u64 pattern(int wide, u64 near) {
+  u64 f = wide ? 52 : 23, most = wide ? 2047 : 255, size = wide ? 63 : 31;
+  u64 r = next(), m = next() & ((1ULL << f) - 1), e = next() & most;
+  switch (r & 7) {
+  case 0: e = 0; break;
+  case 1: e = most; if (r & 8) m = 0; break;
+  case 2: m = 0; break;
+  case 3: m = ((1ULL << f) - 1) ^ (1ULL << ((r >> 8) % 20)); break;
+  case 4: e = ((near >> f) + ((r >> 8) & 3) - 1) & most; break;
+  case 5: e = most / 2 + ((r >> 8) & 127) - 40; break;
+  case 6: m = 0; e = (r >> 8) & 1; break;
+  }
+  return ((r >> 63) << size) | (e << f) | m;
+}
+static void add(u64 v) { sum = (sum ^ v) * 0x100000001B3ULL; sum ^= sum >> 29; }
+static void num64(u64 v) { add(isnan(fl64(v)) ? 1 : v); }
+static void num32(u64 v) { add(isnan(fl32(v)) ? 1 : v); }
+static void yes(int b) { add(b ? 2 : 3); }
+
+static void row(int wide, u64 a, u64 b) {
+  if (wide) {
+    double x = fl64(a), y = fl64(b);
+    int cmp = (x == y) | ((x < y) << 1) | ((x <= y) << 2);
+    printf("%llu %llu %llu %llu %llu %llu %d %llu %llu %llu %llu %llu\n", (unsigned long long)a, (unsigned long long)b,
+      (unsigned long long)add64(a, b), (unsigned long long)sub64(a, b), (unsigned long long)mul64(a, b), (unsigned long long)div64(a, b), cmp,
+      (unsigned long long)narrow(a), (unsigned long long)ti64_64(a), (unsigned long long)ti32_64(a), (unsigned long long)tirv(x, 64), (unsigned long long)tirv(x, 32));
+  } else {
+    float x = fl32(a), y = fl32(b);
+    int cmp = (x == y) | ((x < y) << 1) | ((x <= y) << 2);
+    printf("%llu %llu %llu %llu %llu %llu %d %llu %llu %llu %llu %llu\n", (unsigned long long)a, (unsigned long long)b,
+      (unsigned long long)add32(a, b), (unsigned long long)sub32(a, b), (unsigned long long)mul32(a, b), (unsigned long long)div32(a, b), cmp,
+      (unsigned long long)widen(a), (unsigned long long)ti64_32(a), (unsigned long long)ti32_32(a), (unsigned long long)tirv(x, 64), (unsigned long long)tirv(x, 32));
+  }
+}
+
+// Special values: zeros, infinities, quiet and signalling NaNs (with payload and sign), the
+// smallest and largest numbers below the normal ones, the smallest and largest normal numbers,
+// ordinary numbers, and the edges of the integer ranges.
+static const u64 special64[] = {
+  0x0000000000000000, 0x8000000000000000, 0x7FF0000000000000, 0xFFF0000000000000,
+  0x7FF8000000000000, 0x7FF0000000000001, 0xFFF8000000000123, 0xFFF4000000000000,
+  0x0000000000000001, 0x800FFFFFFFFFFFFF, 0x0010000000000000, 0xFFEFFFFFFFFFFFFF,
+  0x3FF0000000000000, 0xBFF0000000000000, 0x3FF8000000000000, 0xBFB999999999999A,
+  0x43E0000000000000, 0xC3E0000000000000, 0xC1E0000000200000, 0x41DFFFFFFFC00000,
+};
+static const u64 special32[] = {
+  0x00000000, 0x80000000, 0x7F800000, 0xFF800000,
+  0x7FC00000, 0x7F800001, 0xFFC00123, 0xFFA00000,
+  0x00000001, 0x807FFFFF, 0x00800000, 0xFF7FFFFF,
+  0x3F800000, 0xBF800000, 0x3FC00000, 0xBDCCCCCD,
+  0x5F000000, 0xDF000000, 0xCF000000, 0x4EFFFFFF,
+};
+// Pairs at the edges of rounding: ties to even (down and up), carries, overflow to infinity,
+// underflow to 0 and to the smallest number, results below the normal numbers.
+static const u64 edge64[][2] = {
+  {0x3FF0000000000000, 0x3CA0000000000000}, // 1 + 2^-53: a tie, stays 1
+  {0x3FF0000000000001, 0x3CA0000000000000}, // (1+2^-52) + 2^-53: a tie, rounds up to even
+  {0x3FF0000000000000, 0x3CA0000000000001}, // above the tie
+  {0x3FFFFFFFFFFFFFFF, 0x3CA0000000000000}, // carry into the exponent
+  {0x7FEFFFFFFFFFFFFF, 0x7FEFFFFFFFFFFFFF}, // overflow in add and mul
+  {0x7FEFFFFFFFFFFFFF, 0x7C90000000000000}, // max + half an ulp: a tie, goes to infinity
+  {0x0000000000000001, 0x3FE0000000000000}, // smallest * 0.5: a tie, goes to 0
+  {0x0000000000000001, 0x3FE8000000000000}, // smallest * 0.75: rounds to the smallest
+  {0x0000000000000003, 0x3FE0000000000000}, // 3 * smallest * 0.5: a tie, rounds to even (2)
+  {0x0010000000000000, 0x3FE0000000000000}, // smallest normal * 0.5: below the normal numbers
+  {0x0010000000000000, 0x8000000000000001}, // normal - smallest
+  {0x3FF0000000000000, 0x4008000000000000}, // 1 / 3
+  {0x3FF0000000000001, 0x3FF0000000000001}, // (1+u)^2: the low bits are lost
+  {0x7FE0000000000000, 0x4000000000000000}, // 2^1023 * 2: overflow
+  {0x0000000000000001, 0x7FEFFFFFFFFFFFFF}, // smallest / max: underflow
+  {0x3FF0000000000000, 0xBFF0000000000000}, // 1 + -1 = +0
+  {0x8000000000000000, 0x8000000000000000}, // -0 + -0 = -0
+};
+static const u64 edge32[][2] = {
+  {0x3F800000, 0x33800000}, {0x3F800001, 0x33800000}, {0x3F800000, 0x33800001}, {0x3FFFFFFF, 0x33800000},
+  {0x7F7FFFFF, 0x7F7FFFFF}, {0x7F7FFFFF, 0x73000000}, {0x00000001, 0x3F000000}, {0x00000001, 0x3F400000},
+  {0x00000003, 0x3F000000}, {0x00800000, 0x3F000000}, {0x00800000, 0x80000001}, {0x3F800000, 0x40400000},
+  {0x3F800001, 0x3F800001}, {0x7F000000, 0x40000000}, {0x00000001, 0x7F7FFFFF}, {0x3F800000, 0xBF800000},
+  {0x80000000, 0x80000000},
+};
+
+#define N(a) (sizeof(a) / sizeof((a)[0]))
+// 240 random pairs keep a table below 64 KiB, the largest constant that has a translation.
+enum { RANDOM = 240, RANDOM_INTS = 300 };
+
+int main(int argc, char **argv) {
+  if (argc < 2) return 2;
+  if (!strcmp(argv[1], "sum")) {
+    state = 88172645463325252ULL; sum = 0;
+    for (int i = 0; i < 300000; i++) {
+      u64 a = pattern(1, 0), b = pattern(1, a);
+      double x = fl64(a), y = fl64(b);
+      num64(add64(a, b)); num64(sub64(a, b)); num64(mul64(a, b)); num64(div64(a, b));
+      yes(x == y); yes(x < y); yes(x <= y);
+      num32(narrow(a)); add(ti64_64(a)); add(ti32_64(a));
+      u64 n = next(); n = n >> (next() & 63);
+      num64(from64(n)); num32(from32(n));
+    }
+    printf("%#llx\n", (unsigned long long)sum);
+    sum = 0;
+    for (int i = 0; i < 300000; i++) {
+      u64 a = pattern(0, 0), b = pattern(0, a);
+      float x = fl32(a), y = fl32(b);
+      num32(add32(a, b)); num32(sub32(a, b)); num32(mul32(a, b)); num32(div32(a, b));
+      yes(x == y); yes(x < y); yes(x <= y);
+      num64(widen(a)); add(ti64_32(a)); add(ti32_32(a));
+    }
+    printf("%#llx\n", (unsigned long long)sum);
+    return 0;
+  }
+  int wide = !strcmp(argv[1], "grid64");
+  if (wide || !strcmp(argv[1], "grid32")) {
+    const u64 *sp = wide ? special64 : special32;
+    size_t ns = wide ? N(special64) : N(special32);
+    for (size_t i = 0; i < ns; i++) for (size_t j = 0; j < ns; j++) row(wide, sp[i], sp[j]);
+    size_t ne = wide ? N(edge64) : N(edge32);
+    for (size_t i = 0; i < ne; i++) {
+      u64 a = wide ? edge64[i][0] : edge32[i][0], b = wide ? edge64[i][1] : edge32[i][1];
+      row(wide, a, b); row(wide, b, a);
+    }
+    // Pseudo-random pairs from the generator of the original test, with another seed.
+    state = wide ? 0x9E3779B97F4A7C15ULL : 0xD1B54A32D192ED03ULL;
+    for (int i = 0; i < RANDOM; i++) { u64 a = pattern(wide, 0); row(wide, a, pattern(wide, a)); }
+    return 0;
+  }
+  if (!strcmp(argv[1], "fromint")) {
+    static const u64 fixed[] = {0, 1, 0xFFFFFFFFFFFFFFFF, 0x8000000000000000, 0x7FFFFFFFFFFFFFFF,
+      0x20000000000001, 0x20000000000003, 0x1000001, 0x1000003, 0xFFFFFFFF80000000, 0x7FFFFFFF, 0xFFFFFFFFFEFFFFFF};
+    for (size_t i = 0; i < N(fixed); i++) printf("%llu %llu %llu\n", (unsigned long long)fixed[i], (unsigned long long)from64(fixed[i]), (unsigned long long)from32(fixed[i]));
+    state = 0x2545F4914F6CDD1DULL;
+    for (int i = 0; i < RANDOM_INTS; i++) { u64 n = next(); n = n >> (next() & 63); if (i & 1) n = 0 - n; printf("%llu %llu %llu\n", (unsigned long long)n, (unsigned long long)from64(n), (unsigned long long)from32(n)); }
+    return 0;
+  }
+  return 2;
+}

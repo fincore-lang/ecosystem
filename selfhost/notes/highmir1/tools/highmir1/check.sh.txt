@@ -1,0 +1,38 @@
+#!/bin/bash
+# Concatenate the dependencies, the types of unit #0, the committed functions of unit #0
+# and the files of unit #1; then fmt check or test. Usage: check.sh [--fmt] [file...]
+set -u
+H1=$HOME/projects/fmir-hm-highmir1-main/hm
+H0=$HOME/projects/fmir-hm-highmir0-main/hm
+Z=$HOME/projects/fincore-verify-text-main/zerogo/bin/zerogo
+IRD=$HOME/projects/fmir-hm-ir-main/hm/ir
+IR="$IRD/types.hmir $(ls $IRD/*.hmir | grep -v types.hmir | grep -v _test | sort)"
+W=$H1/_work/highmir1
+OUT=$W/all.hmir
+mine=$(ls $H1/highmir/*.hmir 2>/dev/null | grep -v _test | grep -v types_1_extra | sort)
+extra=$(ls $H1/highmir/types_1_extra.hmir 2>/dev/null)
+tests=$(ls $H1/highmir/*_test.hmir 2>/dev/null | sort)
+# Only what unit #0 has committed: its working tree may be broken at any moment.
+R0=$HOME/projects/fmir-hm-highmir0-main
+rm -rf $W/dep0; mkdir -p $W/dep0
+for p in $(git -C $R0 ls-tree --name-only HEAD hm/highmir/ | grep '\.hmir$' | grep -v _test); do git -C $R0 show HEAD:$p > $W/dep0/$(basename $p); done
+zero=$(ls $W/dep0/*.hmir | grep -v '/types.hmir' | sort)
+$W/mkstubs.sh
+stubs=$W/stubs.hmir
+grep -q '^type @highmir.FoundU32 ' $W/dep0/types.hmir && wip= || wip=$W/types0_wip.hmir
+cat $IR $W/dep0/types.hmir $wip $extra $zero $stubs $mine $tests > $OUT
+if [ "${1:-}" = "--fmt" ]; then
+  # Each file goes last after everything else; its canonical text is the tail of the output.
+  for f in $extra $mine $tests; do
+    others=$(echo $extra $zero $stubs $mine $tests | tr ' ' '\n' | grep -vx "$f")
+    [ "$f" = "$extra" ] && others=
+    cat $IR $W/dep0/types.hmir $wip $others $f > $W/one.hmir
+    $Z fmt $W/one.hmir > $W/one.fmt 2>&1 || { echo "FMT ERROR $f"; head -3 $W/one.fmt; continue; }
+    n=$(grep -cv '^$' $f)
+    cmp -s <(grep -v '^$' $W/one.fmt | tail -n $n) <(grep -v '^$' $f) || { echo "NOT FIXED: $f"; diff <(grep -v '^$' $W/one.fmt | tail -n $n) <(grep -v '^$' $f) | head -10; }
+  done
+  exit 0
+fi
+$Z test $OUT > $W/test.out 2>&1; rc=$?
+grep -v '^--- PASS' $W/test.out | head -40
+echo "PASS=$(grep -c '^--- PASS' $W/test.out) FAIL=$(grep -c '^--- FAIL' $W/test.out) TESTS=$(grep -c '^func @test\.' $OUT) rc=$rc"

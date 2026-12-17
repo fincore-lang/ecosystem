@@ -1,0 +1,38 @@
+# Move nested expressions out of call arguments in my own .hmir files: a call argument
+# must be a value. Only calls to the functions in U64ARGS (all their arguments are u64,
+# except the first of semKey, which is always a value already) are rewritten.
+import sys, re
+U64 = {'@ir.semMix', '@ir.semKey', '@ir.HashMix64'}
+n = [0]
+def split_args(a):
+    out, depth, cur = [], 0, ''
+    for ch in a:
+        if ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+        if ch == ',' and depth == 0:
+            out.append(cur.strip()); cur = ''
+        else:
+            cur += ch
+    if cur.strip():
+        out.append(cur.strip())
+    return out
+for p in sys.argv[1:]:
+    res = []
+    for ln in open(p).read().split('\n'):
+        m = re.match(r'^(\s*)(.*?)call (@[\w.]+)\((.*)\)(.*)$', ln)
+        if m and m.group(3) in U64:
+            ind, pre, fn, args, post = m.groups()
+            new = []
+            for a in split_args(args):
+                if a.startswith('('):
+                    n[0] += 1
+                    nm = '%%x%d' % n[0]
+                    res.append('%s%s: u64 = %s' % (ind, nm, a[1:-1]))
+                    new.append(nm)
+                else:
+                    new.append(a)
+            ln = '%s%scall %s(%s)%s' % (ind, pre, fn, ', '.join(new), post)
+        res.append(ln)
+    open(p, 'w').write('\n'.join(res))

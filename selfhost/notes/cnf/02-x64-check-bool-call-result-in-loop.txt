@@ -1,0 +1,74 @@
+# 02. x64 check of instruction selection refuses a bool call result used in `or` and `if`
+
+Input (`02-x64-check-bool-call-result-in-loop.hmir`, 25 lines):
+
+```
+func @m.has(%k: u32) -> bool {
+  %no: bool = const false
+  ret %no
+}
+
+func @m.f(%n: u32) -> u32 {
+  %zero: u32 = const 0
+  %no: bool = const false
+  %result: u32 = loop (%k: u32 = %zero, %always: bool = %no) {
+    if (ule %n, %k) { break %k }
+    %dup: bool = call @m.has(%k)
+    %both: bool = or %always, %dup
+    if %dup { next (add.wrap %k, 2), %both }
+    next (add.wrap %k, 1), %both
+  }
+  ret %result
+}
+
+func @test.m.F() -> u8 { ... calls @m.f(3), expects 3 ... }
+```
+
+Command: `zerogo test 02-x64-check-bool-call-result-in-loop.hmir`
+
+Got (exit 1, no test runs):
+
+```
+linux-amd64 x64 | Low-MIR to instructions | proven | failed | count 44 ... at cond_br | a value in the frame | ...
+zerogo: the check has no proof that this   255
+zerogo: is equal to                        1
+```
+
+In the real package (cdcl.clean, two calls) the optimizer line failed instead, with
+`and(v83, 255)` against `1`.
+
+Expected: all lines pass; the program is valid and runs.
+
+What changes the result: without `if %dup` it passes. With `%dup` from a comparison instead of
+a call (`%count: u32 = call ...; %dup: bool = ne %count, 0`) it passes. It looks like the
+same family as the probe's `x64-selection-check-and-of-bool-params`: a bool that comes from
+outside the function (a parameter there, a call result here) is a byte whose upper bits the
+check does not know.
+
+The report names no function. I found it by giving every other function a body that returns
+zero (`_work/only.py`) and deleting lines (`_work/reduce.py`).
+
+Workaround used: `cdcl.Solver.find` returns a position (usize) and the caller compares it.
+
+## Smaller form (02b, 13 lines)
+
+```
+func @m.no(%k: u32) -> bool {
+  %r: bool = eq %k, 7
+  ret %r
+}
+
+func @test.m.F() -> u8 {
+  %one: u32 = const 1
+  %two: u32 = const 2
+  %a: bool = call @m.no(%one)
+  %b: bool = call @m.no(%two)
+  if (or %a, %b) { ret 1 }
+  ret 0
+}
+```
+
+`zerogo test 02b-x64-check-or-of-bool-call-results.hmir` gives
+`Low-MIR to instructions | proven | failed | ... at cond_br | the next block`, and in the full
+test file `the check has no proof that this and(or(v74, v76), 255) is equal to or(v74, v76)`.
+Expected: passes. Workaround used in the cdcl tests: one `if` for each call result.

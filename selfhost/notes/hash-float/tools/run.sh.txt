@@ -1,0 +1,14 @@
+#!/bin/bash
+# run.sh FILE.hmir: fmt fixed point, then zerogo test; counts PASS lines against @test functions.
+source $HOME/projects/fincore-verify-text-main/runs/env.sh
+Z=$R/zerogo/bin/zerogo
+f=$1; log=${f%.hmir}.log
+if ! $Z fmt "$f" > "$f.fmt" 2>&1; then cat "$f.fmt"; echo "FMT=fail"; exit 1; fi
+if cmp -s "$f" "$f.fmt"; then echo "FMT=fixed-point"; else echo "FMT=differs"; diff "$f" "$f.fmt" | head -${DIFFN:-20}; fi
+start=$(date +%s.%N)
+$Z test -o "${f%.hmir}.test" "$f" > "$log" 2>&1; rc=$?
+end=$(date +%s.%N)
+want=$(grep -c '^func @test\.[A-Za-z0-9_./$]*() -> u8' "$f")
+pass=$(grep -c -- '--- PASS' "$log"); fail=$(grep -c -- '--- FAIL' "$log")
+grep -v -- '--- PASS' "$log" | head -40
+echo "TESTS=$want PASS=$pass FAIL=$fail RC=$rc TIME=$(echo "$end - $start" | bc)"

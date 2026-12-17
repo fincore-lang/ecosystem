@@ -1,0 +1,26 @@
+#!/bin/bash
+# check.sh OUT.hmir FILE...: concatenate package files in dependency order into OUT.hmir, show
+# where the concatenation is not a fixed point of `zerogo fmt`, and run `zerogo test` on it.
+# There are no imports in High-MIR text, so a test program is the concatenation.
+source $HOME/projects/fincore-verify-text-main/runs/env.sh
+Z=$R/zerogo/bin/zerogo
+out=$1; shift
+: > "$out"
+first=1
+for f in "$@"; do
+  [ $first = 1 ] || echo >> "$out"
+  first=0
+  cat "$f" >> "$out"
+done
+if ! $Z fmt "$out" > "$out.fmt" 2>&1; then cat "$out.fmt"; echo "EXIT=fmt"; exit 1; fi
+# fmt moves variables above the functions, so the order of lines is not compared.
+if ! cmp -s <(sort "$out") <(sort "$out.fmt"); then echo "not canonical:"; diff <(sort "$out") <(sort "$out.fmt") | head -20; fi
+rm -f "$out.fmt"
+start=$(date +%s.%N)
+$Z test "$out" | tee "$out.log"
+rc=${PIPESTATUS[0]}
+want=$(grep -c '^func @test\..*() -> u8' "$out")
+pass=$(grep -c -- '^--- PASS' "$out.log")
+echo "tests=$want pass=$pass"
+[ "$want" = "$pass" ] || rc="$rc(missing)"
+echo "EXIT=$rc time=$(echo "$(date +%s.%N) - $start" | bc)"

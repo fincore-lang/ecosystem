@@ -1,0 +1,21 @@
+#!/bin/bash
+# Concatenate the dependencies and the package in order; fmt check or test.
+D=$(cd "$(dirname "$0")/../.." && pwd)
+Z=$HOME/projects/fincore-verify-text-main/zerogo/bin/zerogo
+IR=$HOME/projects/fmir-hm-ir-main/hm/ir/types.hmir
+W=$D/_work/highmir0
+OUT=$W/all.hmir
+cat $IR $D/highmir/types.hmir $(ls $D/highmir/*.hmir | grep -v '/types.hmir' | grep -v _test | sort) $(ls $D/highmir/*_test.hmir 2>/dev/null | sort) > $OUT
+if [ "$1" = "--fmt" ]; then
+  for f in $D/highmir/*.hmir; do
+    cat $IR $f > $W/one.hmir
+    $Z fmt $W/one.hmir > $W/one.fmt 2>&1 || { echo "FMT ERROR $f"; head -3 $W/one.fmt; continue; }
+    # the part after the ir file
+    n=$(grep -c '' $IR)
+    cmp -s <(tail -n +1 $W/one.fmt | grep -v '^$') <(grep -v '^$' $W/one.hmir) || echo "NOT FIXED: $f"
+  done
+  exit 0
+fi
+$Z test $OUT > $W/test.out 2>&1; rc=$?
+grep -v '^--- PASS' $W/test.out | head -40
+echo "PASS=$(grep -c '^--- PASS' $W/test.out) FAIL=$(grep -c '^--- FAIL' $W/test.out) TESTS=$(grep -c '^func @test\.' $OUT) rc=$rc"

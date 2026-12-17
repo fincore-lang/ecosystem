@@ -1,0 +1,2 @@
+baremetal/baremetal.fc
+baremetal/baremetal_test.fc

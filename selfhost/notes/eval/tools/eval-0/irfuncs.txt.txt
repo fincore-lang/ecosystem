@@ -1,0 +1,4 @@
+# ir functions that eval and its tests use, in the order of their dependencies.
+@ir.StrPool.Slice
+@ir.TypeTable.IsValid
+@ir.TypeTable.SizeOf

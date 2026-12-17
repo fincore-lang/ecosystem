@@ -1,0 +1,14 @@
+#!/bin/bash
+# Assemble AT&T lines from stdin with GNU as and print, per instruction, its length, its
+# bytes packed little-endian in a u64 (first 8 bytes) and a second u64 (bytes 9..16), and the text.
+T=$(mktemp -d "${TMPDIR:-/tmp}/asmb.XXXXXX")
+cat > $T/a.s
+as --64 -o $T/a.o $T/a.s || exit 1
+objdump -d --insn-width=16 $T/a.o | awk -F'\t' 'NF>=3 && $1 ~ /:$/ {print $2 "|" $3}' | python3 -I -c '
+import sys
+for l in sys.stdin:
+    b, t = l.rstrip("\n").split("|", 1)
+    v = [int(x, 16) for x in b.split()]
+    lo = sum(x << (8*i) for i, x in enumerate(v[:8])); hi = sum(x << (8*i) for i, x in enumerate(v[8:16]))
+    print(len(v), lo, hi, " ".join(b.split()), "#", t.strip())'
+rm -rf $T

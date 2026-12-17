@@ -1,0 +1,28 @@
+# 01. Two named types of the same shape: field names of a value stop working
+
+Input (`01-same-shape-loses-field-names.hmir`):
+
+```
+type @a.P = struct(x: u32, y: u32)
+type @b.Q = struct(n: u32, m: u32)
+
+func @a.f(%p: @a.P) -> u32 {
+  %v: u32 = field %p.x
+  ret %v
+}
+```
+
+Command: `zerogo fmt 01-same-shape-loses-field-names.hmir` (the same with `zerogo test`).
+
+Got: `zerogo: ...:5: a field name needs a named structure type with field names`, exit 1.
+
+Expected: the text is accepted. `%p` has the type `@a.P`, which has field names.
+
+Why it matters: there are no modules, so all packages are one text. A type that another
+package adds (here `@b.Q`) breaks `field %p.x` in a package that did not change. The cause is
+in fmir/highmir/view.fc: a value of a named type gets the unnamed shape (`shape`), and
+`ViewNamed` gives no name to a shape with two names (`shapeTwice`).
+
+Workaround used: result types of different packages get different shapes (for example
+`struct(n: usize, back: u32)` in cdcl beside `struct(why: u32, unit: u32)` in rup). Addresses
+(`ptr(@T)`) keep the name and are not affected.

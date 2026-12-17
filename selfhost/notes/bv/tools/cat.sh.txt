@@ -1,0 +1,6 @@
+#!/bin/bash
+# cat.sh OUT FILE...: concatenate package files in dependency order into OUT.
+# The tools read one file; there are no imports. This only joins the text.
+set -eu
+out=$1; shift
+cat "$@" > "$out"

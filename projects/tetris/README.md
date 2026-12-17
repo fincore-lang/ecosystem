@@ -1,5 +1,7 @@
 [Documentation index](../../README.md) · [Source code](https://github.com/fincore-lang/tetris)
 
+[Инвентар на външните зависимости към 17.12.2026](../../reviews/tetris-inventory-2026-12-17.txt)
+
 # FinCore Universal GPU Tetris
 
 A GPU-accelerated Tetris written in **100% FinCore** — **one codebase everywhere** (Linux Wayland/X11 + Windows PE32+ + Browser WebGPU), with **zero SDL3, zero GCC, zero MinGW/MSVC, zero `glslc`, zero Emscripten, zero GC**, and **live CPU + GPU shader hot-reload**.

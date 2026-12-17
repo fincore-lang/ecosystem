@@ -1,0 +1,25 @@
+# Resume point of author A (cnf, rup, cdcl), paused 2026-12-17
+
+## Done and passing
+- hm/cnf/cnf.hmir (16 functions), hm/rup/rup.hmir (10), hm/cdcl/cdcl.hmir (27): parse, validate
+  and the x64 chain pass. Tests: cnf 6, rup 5, cdcl 8 (3 ported + 5 new incl. Digest), all PASS
+  with `_work/check.sh OUT.hmir <files in dependency order>`.
+- Digest test equals the FinCore original (10492116445585014255, _work/orig/digest_test.fc).
+  Mutation RestartGap 128 -> 64 makes only Digest fail.
+- Findings 01 (same shape loses field names), 02/02b (x64 check: bool call result in or/if),
+  03 (nested first value of a loop) in _work/findings/. LOG.md has the attempt counts.
+
+## Half done
+- cnf_test AddSlice now computes the count from MaxLits (div). Committed, passed only in the
+  small-table chain run, not yet with the full sizes. Run:
+  `_work/check.sh _work/cnf_all.hmir cnf/cnf.hmir cnf/cnf_test.hmir`.
+- `_work/chain.sh small` (every test alone, small table constants, `build --high-mir -v`) was
+  stopped during test.cdcl.CertificateIsBoundToItsFormula. Partial log: _work/chain-small.log.
+  All 11 cnf and rup tests: every chain line passed. cdcl.SolverAgainstAllAssignments: the
+  interpreter stops at its limit, the other lines passed.
+
+## Next steps
+1. Run the cnf test (above), then `_work/chain.sh small > _work/chain-small.log 2>&1` to the
+   end in the background (about 10 minutes, one build at a time). Do not pkill by a pattern
+   that matches the shell itself.
+2. Count allocation sites (new_slice in tests only; package code has none; tables are `var`).

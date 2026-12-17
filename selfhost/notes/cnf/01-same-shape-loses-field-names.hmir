@@ -1,0 +1,7 @@
+type @a.P = struct(x: u32, y: u32)
+type @b.Q = struct(n: u32, m: u32)
+
+func @a.f(%p: @a.P) -> u32 {
+  %v: u32 = field %p.x
+  ret %v
+}

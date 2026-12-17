@@ -1,0 +1,18 @@
+const @p.t: array(1, str) = ("abcdefghi")
+
+func @p.last(%s: str) -> u8 effects [Alloc, State] {
+  %n: usize = field %s, 1
+  %buf: slice(u8) = new_slice %n, %n
+  %got: usize = copy %buf, %s
+  %i: usize = sub.wrap %n, 1
+  %c: u8 = load (addr %buf[%i])
+  ret %c
+}
+
+func @test.p.Long() -> u8 effects [Alloc, State] {
+  %s: str = var_get @p.t[0]
+  %c: u8 = call @p.last(%s)
+  %want: u8 = const 105
+  if (eq %c, %want) { ret 0 }
+  ret 1
+}

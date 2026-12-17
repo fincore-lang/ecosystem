@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+# show.py FILE NAME: print the FinCore function NAME (Recv.method or func) from FILE.
+import sys,re
+f,name=sys.argv[1],sys.argv[2]
+lines=open(f).read().split('\n')
+if '.' in name: recv,m=name.split('.',1); pat=re.compile(r'^func \(\w+ (const )?\*?'+re.escape(recv)+r'\) '+re.escape(m)+r'\(')
+else: pat=re.compile(r'^func '+re.escape(name)+r'\(')
+for i,l in enumerate(lines):
+    if pat.match(l):
+        j=i
+        while j>0 and lines[j-1].startswith('//'): j-=1
+        k=i
+        if l.rstrip().endswith('}') and l.count('{')==l.count('}'): k=i
+        else:
+            while not lines[k].startswith('}'): k+=1
+        print(f'# {f}:{i+1}'); print('\n'.join(lines[j:k+1]))

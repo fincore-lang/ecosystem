@@ -1,0 +1,45 @@
+# Resume notes (paused 2026-12-17 on coordinator request)
+
+## Done and passing
+- frame: hm/frame/types.hmir, frame.hmir, slots.hmir, frame_test.hmir. 9 of 9 tests pass
+  (`hm/_work/check.sh frame`). Commits 0a898ef (code), 6c96899 (tests). Interim message sent.
+- opt: hm/opt/types.hmir and hm/opt/egraph.hmir (isPow2I64, setConst, setCopy, shiftConst,
+  RunEGraphRewrites) pass parse, validate and fmt (`check.sh opt`, before opt.hmir existed).
+
+## Half done
+- hm/opt/opt.hmir: written in full (reset, resolveCopy, isPureRemovable, hash,
+  blockCanReachSelf without closures, nextStamp, runLocalAllocElide split into collectCands,
+  clearTags, candOf, markEsc, markRead, markEscArgs, tagAliases, inspectUses, decideActions,
+  nopInst, applyActions, elideUses; collect, propField, propArgs, copyProp, foldBin, foldCmp,
+  fold, use, useArgs, countUses, pureDCE, OptState.step, OptimizeSteps). NOT CHECKED YET.
+
+## Exact next step
+1. `hm/_work/check.sh opt`, fix errors. Suspects: bare number as first operand
+   (`slt 0, %sz`, `ule 2, %aux`, `ule 1, %aux`), `yield 1`/`yield 0`/`yield 2` with bare
+   numbers, `ret (load ...)`, nested `(field ...)` as a call argument in elideUses,
+   `bit_or` of two constants in fold, unused `%min` in foldBin; `if` regions that end in
+   `if`/`loop` need `yield` (tool note in log).
+2. Fix in fold: it loads st.IsConst[A] before it knows the opcode; move that load after the
+   opcode checks (A may not be a value).
+3. `hm/_work/fmtfix.sh opt hm/opt/opt.hmir` (after check.sh wrote deps2.hmir).
+4. Write hm/opt/opt_test.hmir: per pass one case where it applies and one trap case
+   (assert elide: discharged vs not; copy prop: copy with different size; fold: MinI64 / -1,
+   div by 0; egraph: float type, mul by 2^k with no visible constant k; alloc elide: escaping
+   alloc returned, alloc in a loop must not be promoted, 65 allocs (bound MaxCands);
+   blockCanReachSelf: cycle / no cycle, stale stamp across calls; pureDCE: binary without
+   PFNoPanic stays). Port the two original tests structurally (no eval VM, no verify).
+5. Mutation check of the trap tests, then the report.
+
+## Defects of the original found so far (fixed in the port)
+- blockCanReachSelf stamps restart at 2 in every runLocalAllocElide call while BlkVis keeps
+  old marks: a stale mark can hide a cycle, so an allocation in a loop can be promoted.
+  Port: OptState.Stamp grows across calls (nextStamp), cleared before it wraps.
+- fold: MinI64 / -1 and MinI64 % -1 trap at compile time; the port does not fold them.
+
+## Waiting for ir (stubs in hm/_work/stubs.hmir, for checks only)
+TypeTable.SizeOf, TypeTable.IsFloat, TypeTable.InternArray, OperandKindsOf (partial stub),
+Module.InstArgs, Module.Const, Module.AddConst, Module.Fingerprint, Module.RecordProofStep,
+Module.RecordLineage, Module.AddProofFlags, HashMix64 (exists in ir pool.hmir, uncommitted).
+
+## Tool notes
+In hm/_work/frame/log.md.

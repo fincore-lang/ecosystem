@@ -1,0 +1,5 @@
+host/check_kill.sh
+host/finc.mod
+host/main.fc
+host/sqlite/sqlite.fc
+host/sqlite/sqlite_test.fc

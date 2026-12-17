@@ -1,0 +1,109 @@
+// Self-hosting dependency model. Souffle syntax. Souffle is not installed on this
+// machine (2026-12-17); model.py evaluates exactly these rules (rule ids R1..R20
+// appear as comments there). Facts: facts/*.tsv (extract.py) and roots.tsv, cuts in model.py.
+
+// ------------------------------------------------------------------ facts (EDB)
+.decl package(repo:symbol, pkg:symbol, lines_non_test:number, lines_test:number, n_funcs:number)
+.decl func(f:symbol, pkg:symbol, lines:number)
+.decl calls(caller:symbol, callee:symbol)          // finc graph --json, exact for direct calls
+.decl imports(pkg:symbol, imported:symbol)
+.decl uses_feature(f:symbol, feature:symbol)
+.decl root(goal:symbol, f:symbol)                  // roots.tsv
+.decl cut_callee(goal:symbol, f:symbol)            // the goal never enters f (Go front end, other targets)
+.decl cut_edge(goal:symbol, caller:symbol, callee:symbol) // a branch removed from the caller
+.decl wave(pkg:symbol, w:number)                   // REWRITE.md hand-made waves
+.decl goal_k1(goal:symbol)                         // G_compile, G_verify, G_tools (+ variants)
+.decl alive_root_set(set:symbol)                   // K0 and finc world: K0_hm_*, finc_*
+.decl std_pkg(pkg:symbol)                          // fincore/std/*
+
+// ------------------------------------------------------------------ reachability
+// R1, R2: function-level reachability with cuts
+.decl needed(goal:symbol, f:symbol)
+needed(G, F) :- root(G, F), !cut_callee(G, F).
+needed(G, F2) :- needed(G, F1), calls(F1, F2), !cut_callee(G, F2), !cut_edge(G, F1, F2).
+
+// R3: packages and lines per goal
+.decl needed_pkg(goal:symbol, pkg:symbol)
+needed_pkg(G, P) :- needed(G, F), func(F, P, _).
+.decl needed_lines(goal:symbol, pkg:symbol, n:number)
+needed_lines(G, P, N) :- needed_pkg(G, P), N = sum L : { needed(G, F), func(F, P, L) }.
+
+// R4: package edges induced by needed calls (more precise than imports)
+.decl pdep(goal:symbol, p:symbol, q:symbol)
+pdep(G, P, Q) :- needed(G, F1), needed(G, F2), calls(F1, F2), func(F1, P, _), func(F2, Q, _), P != Q.
+
+// ------------------------------------------------------------------ alive / dead
+// R5: what must keep working in the FinCore world until the fixed point
+.decl alive(set:symbol, f:symbol)
+alive(S, F) :- alive_root_set(S), needed(S, F).    // alive sets are evaluated as goals
+.decl alive_any(scenario:symbol, f:symbol)
+// scenario = combination of one K0 set and one finc set (see model.py SCENARIOS)
+.decl scenario_member(scenario:symbol, set:symbol)
+alive_any(Sc, F) :- scenario_member(Sc, S), alive(S, F).
+// R6: dead now = FinCore function of the six repos alive in no member of the scenario
+.decl ours(f:symbol)
+.decl dead_now(scenario:symbol, f:symbol)
+dead_now(Sc, F) :- scenario_member(Sc, _), ours(F), !alive_any(Sc, F).
+.decl dead_pkg(scenario:symbol, p:symbol)
+dead_pkg(Sc, P) :- package(_, P, _, _, _), scenario_member(Sc, _), !std_pkg(P),
+                   !live_pkg(Sc, P).
+.decl live_pkg(scenario:symbol, p:symbol)
+live_pkg(Sc, P) :- alive_any(Sc, F), func(F, P, _).
+// R7: reachable only through one root set (old Go path, finc optional commands, ...)
+.decl only_via(set:symbol, f:symbol)
+only_via(S, F) :- alive(S, F), !alive_other(S, F).
+.decl alive_other(set:symbol, f:symbol)
+alive_other(S, F) :- alive(S, F), alive(T, F), S != T, !subset_set(T, S).
+.decl subset_set(t:symbol, s:symbol)               // T is a refinement of S (not "other")
+
+// R8: blocking edges for near misses: edge from an alive function into a package P
+.decl blocking_edge(scenario:symbol, caller:symbol, callee:symbol, pkg:symbol)
+blocking_edge(Sc, F1, F2, P) :- alive_any(Sc, F1), calls(F1, F2), func(F2, P, _),
+                                func(F1, P1, _), P1 != P, near_miss(Sc, P).
+.decl near_miss(scenario:symbol, p:symbol)         // chosen in model.py: few incoming edges
+
+// ------------------------------------------------------------------ layers
+// R9: longest-path layer over pdep (callee packages first). pdep is acyclic (checked).
+.decl layer(goal:symbol, pkg:symbol, n:number)
+layer(G, P, 0) :- needed_pkg(G, P), !has_dep(G, P).
+layer(G, P, N + 1) :- pdep(G, P, Q), layer(G, Q, N), N < 100.
+.decl has_dep(goal:symbol, p:symbol)
+has_dep(G, P) :- pdep(G, P, _).
+// final layer = max N (Souffle: aggregate over layer/3); model.py computes it directly.
+
+// R10: critical path weighted by lines: cp(P) = lines(P) + max cp(Q) over pdep(P, Q)
+
+// ------------------------------------------------------------------ features
+// R11: units of a goal that use a feature High-MIR lacks
+.decl lacks(feature:symbol)                        // generic_func, closure, map, append_builtin,
+                                                   // fmt_format, extern_ffi, interface, host_effect,
+                                                   // big_array_1M, float_literal (High-MIR: const bits)
+.decl blocked_by_feature(goal:symbol, pkg:symbol, f:symbol, feature:symbol)
+blocked_by_feature(G, P, F, X) :- needed(G, F), func(F, P, _), uses_feature(F, X), lacks(X).
+// R12: calls into fincore/std from needed non-std code
+.decl uses_std(goal:symbol, f:symbol, stdf:symbol, stdp:symbol)
+uses_std(G, F, S, SP) :- needed(G, F), func(F, P, _), !std_pkg(P), calls(F, S), func(S, SP, _), std_pkg(SP).
+// R13: recursion = needed function in a call cycle (computed as SCCs in model.py)
+.decl reach_fn(goal:symbol, a:symbol, b:symbol)
+reach_fn(G, A, B) :- needed(G, A), needed(G, B), calls(A, B).
+reach_fn(G, A, C) :- reach_fn(G, A, B), reach_fn(G, B, C).
+.decl recursive(goal:symbol, f:symbol)
+recursive(G, F) :- reach_fn(G, F, F).
+
+// ------------------------------------------------------------------ deletion
+// R14: a FinCore package can be deleted at the earliest stage where no alive set reaches it.
+// Stages: now (alive = K0 + finc), fp_compile (K1 for G_compile at fixed point; K0 is still the
+// verifier of record, so the alive sets do not change), fp_verify (K1 for G_verify at fixed point:
+// K0 and finc retire, alive = {}).
+.decl deletable_after(pkg:symbol, stage:symbol)
+// scenarios (model.py SCENARIOS): literal = K0_full + finc_full; strict = K0_hm_strict + finc_build +
+// finc_test; trim = Go branches of runHighBuild deleted; trim_x64 = also non-x64 targets deleted
+// from K0; min = also verify.RunAll and non-amd64 backends deleted from finc build.
+deletable_after(P, "now")          :- dead_pkg("literal", P).
+deletable_after(P, "now_strict")   :- dead_pkg("strict", P), !dead_pkg("literal", P).
+deletable_after(P, "now_trim")     :- dead_pkg("trim", P), !dead_pkg("strict", P).
+deletable_after(P, "now_trim_x64") :- dead_pkg("trim_x64", P), !dead_pkg("trim", P).
+deletable_after(P, "now_min")      :- dead_pkg("min", P), !dead_pkg("trim_x64", P).
+deletable_after(P, "fp_verify")    :- live_pkg("min", P).
+// Fact checked in model.py: needed(G_verify, F) implies alive(K0_hm_trim_x64, F) (same roots and
+// cuts), so no package needed by K1 is deletable before the fixed point of G_verify.

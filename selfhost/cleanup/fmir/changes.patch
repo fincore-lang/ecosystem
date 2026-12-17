@@ -1,0 +1,40 @@
+diff --git a/Makefile b/Makefile
+index 86c5fe8..b976adf 100644
+--- a/Makefile
++++ b/Makefile
+@@ -1,6 +1,6 @@
+ FINC ?= $(shell if [ -x /home/rossen/dev/fincore-lang/fincore/bin/finc ]; then echo /home/rossen/dev/fincore-lang/fincore/bin/finc; else echo finc; fi)
+ 
+-.PHONY: all build test host test-host clean
++.PHONY: all build test clean
+ 
+ all: build test
+ 
+@@ -23,14 +23,5 @@ test:
+ 	$(FINC) test -v ./blake3
+ 	$(FINC) test -v ./store
+ 
+-# The SQLite host is a separate module, because it needs libsqlite3.
+-host:
+-	mkdir -p bin
+-	$(FINC) build -o bin/fmir-store ./host
+-
+-test-host: host
+-	$(FINC) test -v ./host/sqlite
+-	bash host/check_kill.sh bin/fmir-store
+-
+ clean:
+ 	rm -rf bin
+diff --git a/store/store.fc b/store/store.fc
+index 4bcff69..6051691 100644
+--- a/store/store.fc
++++ b/store/store.fc
+@@ -1,7 +1,7 @@
+ // Package store keeps High-MIR objects behind an interface (`store/store.fc`).
+ //
+ // The package has no host dependency. Memory (memory.fc) implements the interface for tools
+-// and tests; github.com/fincore-lang/fmir/host/sqlite implements it with SQLite.
++// and tests.
+ //
+ // Immutable data: objects (spec, body, instance, proof) by ID, their links by position, and
+ // snapshots. A snapshot is a list of names with instance IDs. The only mutable source data is

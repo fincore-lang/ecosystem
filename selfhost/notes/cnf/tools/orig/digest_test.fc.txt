@@ -1,0 +1,77 @@
+package cdcl_test with Globals
+
+// Digest of the answers, conflict counts, certificates and solutions of the FinCore original
+// for the inputs of hm/cdcl/cdcl_test.hmir (test Digest). Run: copy this file to cdcl/ of the
+// fsolve clone at 29b4fd4 and run `finc test -v ./cdcl`; the failing assertion prints the digest.
+
+import (
+	"std/testing"
+	"github.com/fincore-lang/fsolve/cdcl"
+	"github.com/fincore-lang/fsolve/cnf"
+)
+
+var df cnf.Formula
+var ds cdcl.Solver
+var h u64
+
+func feed(b u8) { h = (h ^ u64(b)) * 1099511628211 }
+func feed32(x u32) { feed(u8(x)); feed(u8(x >> 8)); feed(u8(x >> 16)); feed(u8(x >> 24)) }
+
+func record(r u8) {
+	feed(r)
+	feed32(ds.Conflicts)
+	feed32(u32(ds.CertLen))
+	for i := usize(0); i < ds.CertLen; i++ { feed(ds.Cert[i]) }
+	if r == cdcl.Sat {
+		for v := u32(1); v <= df.NumVars; v++ { if ds.Value(v) { feed(1) } else { feed(0) } }
+	}
+}
+
+func pigeonsX(g *cnf.Formula, n u32, extra u32) {
+	g.Reset()
+	pigeons := n + 1 - extra
+	for i := u32(0); i < pigeons*n; i++ { _ = g.NewVar() }
+	for p := u32(0); p < pigeons; p++ {
+		var cl [16]u32
+		for k := u32(0); k < n; k++ { cl[k] = cnf.Pos(p*n + k + 1) }
+		g.Add(cl[:n])
+	}
+	for k := u32(0); k < n; k++ {
+		for p := u32(0); p < pigeons; p++ {
+			for q := u32(0); q < p; q++ { g.Add2(cnf.Neg(p*n+k+1), cnf.Neg(q*n+k+1)) }
+		}
+	}
+}
+
+func TestDigest(t *testing.T) {
+	h = 14695981039346656037
+	var seed u64 = 7
+	for round := u32(0); round < 600; round++ {
+		n := 5 + round%6
+		df.Reset()
+		for i := u32(0); i < n; i++ { _ = df.NewVar() }
+		clauses := n*4 + round%9
+		for i := u32(0); i < clauses; i++ {
+			var cl [3]u32
+			for k := usize(0); k < 3; k++ {
+				seed = seed*6364136223846793005 + 1442695040888963407
+				r := u32(seed >> 33)
+				if n == 0 { continue }
+				cl[k] = ((1 + r%n) << 1) | ((r >> 16) & 1)
+			}
+			df.Add(cl[:])
+		}
+		record(ds.Solve(&df, 10000))
+	}
+	pigeonsX(&df, 5, 0)
+	record(ds.Solve(&df, 20000))
+	pigeonsX(&df, 6, 0)
+	record(ds.Solve(&df, 100000))
+	pigeonsX(&df, 7, 0)
+	record(ds.Solve(&df, 20))
+	for n := u32(3); n <= 8; n++ {
+		pigeonsX(&df, n, 1)
+		record(ds.Solve(&df, 100000))
+	}
+	t.AssertEqUint(h, 0, "digest")
+}

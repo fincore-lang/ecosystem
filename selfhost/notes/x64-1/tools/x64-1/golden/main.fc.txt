@@ -1,0 +1,31 @@
+package main with Stdio
+
+import (
+	"github.com/fincore-lang/fcodegen/backend/x64"
+)
+
+func dump(st const *x64.State) with Stdio {
+	d := const []byte("0123456789abcdef")
+	var o [4096]byte
+	n := usize(0)
+	for i := u32(0); i < st.CodeLen && n+2 < 4096; i++ {
+		b := st.Code[i]
+		o[n] = d[b >> 4]
+		o[n+1] = d[b & 15]
+		n += 2
+	}
+	o[n] = 10
+	n++
+	_ = Stdio.WriteStdout(o[:n])
+}
+
+func main() error with Stdio {
+	region r {
+		st := r.Alloc[x64.State]()
+		st.Reset()
+		st.EmitM(x64.MInst{Op: x64.MOpMov, DstK: x64.MKReg, SrcK: x64.MKReg, DstR: x64.RAX, SrcR: x64.R9})
+		st.EncodeMInsts()
+		dump(st)
+	}
+	return nil
+}
