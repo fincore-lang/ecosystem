@@ -37,6 +37,10 @@ hm_core = [hm / f for f in ("types.fms", "int.fms", "graph.fms", "aggregate.fms"
 cases["highmir0"] = [*ir_lib, *hm_core, hm / "a_highmir0_test.fms"]
 cases["highmir1"] = [*ir_lib, *hm_core,
                      *(hm / f for f in ("effect.fms", "text.fms", "parse.fms", "validate.fms", "b_highmir1_test.fms"))]
+cases["highmir2"] = [*ir_lib, ("notest", mir / "softfloat/softfloat.fms"),
+                     *(ev / f for f in ("types.fms", "memory.fms", "fiber.fms", "run.fms")),
+                     *hm_core,
+                     *(hm / f for f in ("effect.fms", "text.fms", "parse.fms", "validate.fms", "layout.fms", "lower.fms", "c_lower_test.fms"))]
 cases["effects"] = [mir / "effects/effects_test.fms", root / "fmir/examples/hello.fms"]
 
 
