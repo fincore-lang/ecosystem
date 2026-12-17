@@ -344,4 +344,58 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
             raise SystemExit(f"hello_win.exe invalid PE32+: {finfo.stdout}")
         print(f"hello_win.exe (via K1b): PASS ({sz_w} B, {finfo.stdout.split(':', 1)[1].strip()})", flush=True)
 
+    # 8. Build & verify universal Tetris for Linux (ELF64) and Windows (PE32+ GUI) from ONE .fms codebase via K1b!
+    tetris_bin_dir = root / "tetris/bin"
+    tetris_bin_dir.mkdir(parents=True, exist_ok=True)
+    tetris_common = [
+        ir / "types.fms",
+        root / "fcodegen/spirv/spirv.fms",
+        *(root / "tetris/fms" / f for f in ("effects.fms", "game.fms", "font.fms", "render.fms", "app.fms", "vk.fms")),
+    ]
+
+    # 8a. tetris-linux (dynamic Linux x64 ELF64: libxcb.so.1 + libvulkan.so.1)
+    tetris_linux_src = "\n".join(read_part(f) for f in [*tetris_common, mir / "std/linux/syscall.fms", root / "tetris/fms/platform_linux.fms"]).encode()
+    tetris_linux_bin = tetris_bin_dir / "tetris-linux"
+    rc_tl, sz_tl, _ = compile_k1(k1b_bin, tetris_linux_src, tetris_linux_bin, timeout=30)
+    if rc_tl != 0:
+        raise SystemExit(f"K1b tetris-linux compile failed: rc={rc_tl}, bytes={sz_tl}")
+    if shutil.which("file"):
+        fl = subprocess.run(["file", str(tetris_linux_bin)], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
+        if "ELF 64-bit LSB executable" not in fl.stdout or "dynamically linked" not in fl.stdout:
+            raise SystemExit(f"tetris-linux invalid ELF64: {fl.stdout}")
+    if shutil.which("readelf"):
+        re_out = subprocess.run(["readelf", "-d", str(tetris_linux_bin)], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
+        for lib in ("libxcb.so.1", "libvulkan.so.1"):
+            if lib not in re_out.stdout:
+                raise SystemExit(f"tetris-linux missing NEEDED {lib}: {re_out.stdout}")
+    if shutil.which("ldd"):
+        ldd_out = subprocess.run(["ldd", str(tetris_linux_bin)], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
+        if "not found" in ldd_out.stdout:
+            raise SystemExit(f"tetris-linux unresolved library: {ldd_out.stdout}")
+    # Headless smoke run (no DISPLAY): must exit cleanly with code 0 without crashing
+    env_no_disp = {k: v for k, v in os.environ.items() if k != "DISPLAY"}
+    env_no_disp["DISPLAY"] = ""
+    smoke = subprocess.run([str(tetris_linux_bin)], env=env_no_disp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+    if smoke.returncode != 0:
+        raise SystemExit(f"tetris-linux headless run failed: rc={smoke.returncode}")
+    print(f"tetris-linux (via K1b): PASS ({sz_tl} B, ELF64 dyn libxcb.so.1 + libvulkan.so.1, headless rc=0)", flush=True)
+
+    # 8b. tetris-windows.exe (native Windows x64 PE32+ GUI: kernel32.dll + user32.dll + vulkan-1.dll)
+    tetris_win_src = (
+        "; target: windows-x64-gui\n"
+        + "\n".join(read_part(f) for f in [*tetris_common, root / "tetris/fms/platform_windows.fms"])
+    ).encode()
+    tetris_win_bin = tetris_bin_dir / "tetris-windows.exe"
+    rc_tw, sz_tw, tw_bytes = compile_k1(k1b_bin, tetris_win_src, tetris_win_bin, timeout=30)
+    if rc_tw != 0:
+        raise SystemExit(f"K1b tetris-windows.exe compile failed: rc={rc_tw}, bytes={sz_tw}")
+    if shutil.which("file"):
+        fw = subprocess.run(["file", str(tetris_win_bin)], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
+        if "PE32+ executable" not in fw.stdout or "(GUI)" not in fw.stdout or "x86-64" not in fw.stdout:
+            raise SystemExit(f"tetris-windows.exe invalid PE32+ GUI: {fw.stdout}")
+    for imp in (b"kernel32.dll", b"user32.dll", b"vulkan-1.dll", b"CreateWindowExA", b"vkCreateWin32SurfaceKHR", b"vkCreateInstance"):
+        if imp not in tw_bytes:
+            raise SystemExit(f"tetris-windows.exe missing PE import {imp.decode()}")
+    print(f"tetris-windows.exe (via K1b): PASS ({sz_tw} B, PE32+ GUI kernel32.dll + user32.dll + vulkan-1.dll)", flush=True)
+
     print(f"\nALL PASS via native K1b: {len(cases)}/{len(cases)} packages, {total_tests} tests, K1b==K1c fixed-point ({time.time() - t_start:.2f}s)", flush=True)

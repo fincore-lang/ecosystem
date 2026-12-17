@@ -14,11 +14,13 @@
 - **Стълб #5 (`stream` — DBSP Z-Sets + Lustre):** `:window-ms` с автоматични `-1` изтривания, `push`/`retract`/`step`/`delta` (вкл. реалния `fraud.dl`).
 - **`fstore` (`fmir/hm/store/`):** BLAKE3 `spec_id` / alpha-еквивалентен `body_id` / `proof_id`, zero-GC append-only журнал с BLAKE3 checksum, `AffectedCallers` impact analysis и заявки по ефекти.
 
-**Активна цел — Универсален GPU Tetris на `.fms` (един код → Linux ELF64 + Windows PE32+ `.exe`, 100% на `.fms`, 0 Zig):**
-- **T1 / 4:** Общ `(syscall nr a1..a6)` примитив + `fmir/std/linux/syscall.fms` + динамичен ELF64 и SysV C ABI `extern`/`cstr`/`exportc` в `K1b`.
-- **T2 / 4:** Self-hosted SPIR-V 1.3 емитер (`fcodegen/spirv/`) + Windows PE32+ `.exe` емитер и Win64 ABI (`fcodegen/x64/pe.fms`).
-- **T3 / 4:** Универсален Tetris на `.fms` (`game`, `font`, `render`, `shaders`, `app`, общ `vk`) срещу 4-те ефекта `@win.Host`, `@gfx.Canvas`, `@clock.Mono`, `@fs.Score` + headless тестове.
-- **T4 / 4:** Платформени хендлъри `platform_linux.fms` и `platform_windows.fms` → реални изпълними бинарници `tetris-linux` (ELF64) и `tetris-windows.exe` (PE32+).
+**Постигнато — Универсален GPU Vulkan Tetris на `.fms` (T1–T4 завършени, 17.12.2026):**
+- **T1 / 4:** Общ `(syscall nr a1..a6)` примитив + `fmir/std/linux/syscall.fms` + динамичен ELF64 и SysV C ABI `extern`/`cstr`/`func_addr` в `K1b`.
+- **T2 / 4:** Self-hosted SPIR-V 1.3 емитер (`fcodegen/spirv/spirv.fms`, проверен с `spirv-val --target-env vulkan1.1`, 0 GPU ключови думи в `.fms`) + ортогонален Windows PE32+ `.exe` емитер и Win64 ABI (`fcodegen/fmt/pe64.fms`).
+- **T3–T4 / 4:** Един универсален `.fms` Tetris (`tetris/fms/{effects,game,font,render,app,vk}.fms`) срещу 4-те ефекта `@win.Host`, `@gfx.Canvas`, `@clock.Mono`, `@fs.Score`, компилиран директно от `K1b` до:
+  - **`tetris/bin/tetris-linux`** (135,840 B, динамичен Linux x64 ELF64, `libxcb.so.1` + `libvulkan.so.1`, `ldd` 100% resolved)
+  - **`tetris/bin/tetris-windows.exe`** (131,072 B, Windows x64 PE32+ GUI `.exe`, `kernel32.dll` + `user32.dll` + `vulkan-1.dll`)
+- **Общо:** **22/22 пакета, 186/186 теста PASS нативно през `K1b` за 9.8s**, **`K1a → K1b == K1c` PASS** (`934,956 B`), 0 `.zig` промени след K1.
 
 ## Готово е, когато
 
