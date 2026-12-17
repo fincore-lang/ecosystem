@@ -66,6 +66,7 @@ cases = {
     "verify": [*ir_lib, *hm_core,
                *(hm / f for f in ("effect.fms", "text.fms", "parse.fms", "validate.fms")),
                *(mir / "verify" / f for f in ("verify.fms", "verify_test.fms"))],
+    "dyn": [mir / "std/linux/syscall.fms", x64 / "dyn_test.fms"],
 }
 
 
