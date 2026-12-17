@@ -59,6 +59,15 @@
 | Истински E-Graph оптимизатор (`fcodegen/opt/egraph.fms`) — union-find e-класове, hash-consing, equality saturation и cost-based extraction (без промени в `.fms`) | В процес (след ELF64/DWARF) |
 | Оптимизаторска поредица Opt-1..Opt-6 (`fcodegen` / `fmir/verify`, 0 промени в `.fms` синтаксиса и 0 `.zig`): 1) Andersen Escape → Stack Promotion, 2) Linear Scan Register Allocation, 3) Inlining на малки функции, 4) Dead Function Elimination, 5) Flix-lattice Bounds Check Elimination (BCE), 6) x86-64 Peephole / ISLE (`cmp+jcc`, `lea`, redundant `mov`) | Активна опашка (Opt-1 и Opt-2 готови; Opt-3 в процес → 4 → 5 → 6, всяка с `K1b == K1c` и `before/after` метрики) |
 | Статично отчитане на паметта (`--mem-report` + `--report-html` единичен HTML репорт без HTTP `studio`: тиър per `AllocSite` с файл+ред от DWARF, ефекти, blame chain, статично доказани фибърни стекове вместо 64 KiB, max static + worst-case stack от call graph `frameSize` + `Fits / Refused / Unknown` по [MEMORY.md](proposals/MEMORY.md#L114-L120) и [06-targets.md](knowledge/06-targets.md#L118-L143)), тествано върху `tetris/avr_bot` и `tetris` | Следваща цел веднага след Opt-6 |
+| M:N конкуренция във fMIR върху множество нишки на ОС | Веднага след статичното планиране на паметта. Първо приложение — паралелна компилация на самия K1. |
+
+### M:N конкуренция във fMIR
+
+- High-fMIR описва `spawn`, `join`, `park` и `wake`. При всеки изход от обхвата се изчакват всички дъщерни задачи. Анализът на ефектите и правата за достъп проверява споделянето на данни и миграцията между нишки.
+- Low-fMIR предоставя continuations, атомарни операции и синхронизация. fCodegen ги превежда за конкретната архитектура и ОС.
+- Планировчикът на `.fms` разпределя готовите задачи между работни нишки с work stealing и асинхронно I/O. Същите тестове се изпълняват с една и с няколко нишки.
+- `--mem-report` и `--report-html` отчитат стековете на работните нишки, опашките и доказаната горна граница за паметта на едновременно живите задачи, включително чакащите.
+- Проверка с K1 — измерваме времето и пиковата памет, потвърждаваме реално паралелно изпълнение и изискваме байтово еднакъв резултат при една и при няколко нишки, както и `K1b == K1c` във всеки режим.
 
 ## Следващата цел
 
