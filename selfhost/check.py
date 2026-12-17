@@ -2,6 +2,7 @@
 from pathlib import Path
 import os
 import shutil
+import struct
 import subprocess
 import tempfile
 
@@ -41,6 +42,9 @@ cases["highmir2"] = [*ir_lib, ("notest", mir / "softfloat/softfloat.fms"),
                      *(ev / f for f in ("types.fms", "memory.fms", "fiber.fms", "run.fms")),
                      *hm_core,
                      *(hm / f for f in ("effect.fms", "text.fms", "parse.fms", "validate.fms", "layout.fms", "lower.fms", "c_lower_test.fms"))]
+x64_lib = [*ir_lib, *frame_lib, *(x64 / f for f in ("types.fms", "minst.fms", "elf.fms", "lower.fms"))]
+hm_all = [*hm_core, *(hm / f for f in ("effect.fms", "text.fms", "parse.fms", "validate.fms", "layout.fms", "lower.fms"))]
+cases["x64_e2e"] = [*x64_lib, *hm_all, x64 / "x64_e2e_test.fms"]
 cases["effects"] = [mir / "effects/effects_test.fms", root / "fmir/examples/hello.fms"]
 
 
@@ -152,3 +156,35 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
     if bad_eff_res.returncode == 0 or "unknown builtin effect 'IO'" not in bad_eff_res.stdout:
         raise SystemExit(f"builtin effect negative test failed: rc={bad_eff_res.returncode}, out={bad_eff_res.stdout}")
     print("effect check: rejected unknown builtin effect 'IO'", flush=True)
+
+    # End-to-end native Linux x64 ELF64 execution via self-hosted .fms compiler driver
+    drv_src = Path(scratch) / "elf_driver.fms"
+    drv_zig = Path(scratch) / "elf_driver.zig"
+    drv_bin = Path(scratch) / "elf_driver"
+    drv_src.write_text("\n".join(read_part(f) for f in [*x64_lib, *hm_all, x64 / "elf_driver.fms"]))
+    subprocess.run([str(fms2zig_bin), "build", str(drv_src), "-o", str(drv_zig)], check=True)
+    subprocess.run([*zig, "build-exe", *opt_flags, str(drv_zig), f"-femit-bin={drv_bin}"], check=True)
+    drv_res = subprocess.run([str(drv_bin)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+    if drv_res.returncode != 0:
+        raise SystemExit(f"elf_driver failed: rc={drv_res.returncode}, stderr={drv_res.stderr!r}")
+    blob = drv_res.stdout
+    pos = 0
+    elf_specs = [
+        ("native_sum10", 55, b""),
+        ("native_fact5", 120, b""),
+        ("native_hello", 0, b"Hello, world!\n"),
+    ]
+    for ename, want_rc, want_out in elf_specs:
+        if pos + 4 > len(blob):
+            raise SystemExit(f"{ename}: truncated ELF stream")
+        elen = struct.unpack_from("<I", blob, pos)[0]
+        pos += 4
+        ebytes = blob[pos : pos + elen]
+        pos += elen
+        epath = Path(scratch) / ename
+        epath.write_bytes(ebytes)
+        os.chmod(epath, 0o755)
+        eres = subprocess.run([str(epath)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+        if eres.returncode != want_rc or eres.stdout != want_out:
+            raise SystemExit(f"{ename} failed: got rc={eres.returncode} (want {want_rc}), out={eres.stdout!r} (want {want_out!r})")
+        print(f"{ename}: native Linux x64 ELF64 PASS (exit={eres.returncode}, bytes={elen})", flush=True)
