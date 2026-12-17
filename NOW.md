@@ -6,17 +6,18 @@
 
 ## Целта
 
-**Постигнато (17.12.2026) — всички 5 ортогонални стълба на `.fms` работят нативно в self-hosted `K1b` (0 реда Zig след K1, 0 `.fc` файла в `fmir`/`fcodegen`/`fsolve`):**
-- **K1 неподвижна точка:** `K1a → K1b == K1c` (`782,255 B`, байт по байт идентични, зелен GitHub CI).
-- **Стълбове #1–#3:** `type`/`const`/`refine` (статична проверка), `func` (3 машинни ефекта `State`/`Alloc`/`Unsafe`), one-shot алгебрични ефекти (`effect`/`perform`/`handle`/`resume` — tail-resumptive + abort).
-- **Стълб #4 (`datalog` с Flix решетки):** `:min`, `:max`, `:or`, Bellman-Ford стратификация, `:budget {:max-tuples N}`, 4/4 нативни теста през `K1b`.
-- **Стълб #5 (`stream` — DBSP Z-Sets + Lustre):** `:window-ms` с автоматични `-1` изтривания, `push`/`retract`/`step`/`delta`, 3/3 нативни теста през `K1b` (вкл. реалния `fraud.dl`).
+**Постигнато (17.12.2026) — всички 5 ортогонални стълба на `.fms` + всички 4 пост-K1 цели работят нативно в self-hosted `K1b` (0 реда Zig след K1, 0 `.fc` файла в `fmir`/`fcodegen`/`fsolve`, 7.3s пълен тест):**
+- **K1 неподвижна точка:** `K1a → K1b == K1c` (`861,183 B`, `sha256=5e93685e...`, байт по байт идентични, зелен GitHub CI).
+- **100% нативен `K1b` тест-суит:** **18/18 пакета, 174/174 теста PASS нативно през `K1b`** (`fms2zig` остава замразен само за еднократно `K1a`).
+- **Стълбове #1–#3:** `type`/`const`/`refine`, `func` (3 машинни ефекта `State`/`Alloc`/`Unsafe`), one-shot алгебрични ефекти (tail-resumptive + abort + **суспендиращи `cont.start`/`cont.yield`/`cont.resume`** с чист x86-64 stack switch и кооперативни фибри).
+- **Стълб #4 (`datalog` с Flix решетки) + самоприложен `fverify` (`fmir/hm/verify/`):** `:min`, `:max`, `:or`, Bellman-Ford стратификация, декларативен memory-tier/escape анализ (`Stack ⊑ Region ⊑ Pool ⊑ Heap`), интервален `refine` анализ с branch narrowing (`if (<= 1 fd 2)`, `if (!= d 0)`) и call-graph ефектно разпространение.
+- **Стълб #5 (`stream` — DBSP Z-Sets + Lustre):** `:window-ms` с автоматични `-1` изтривания, `push`/`retract`/`step`/`delta` (вкл. реалния `fraud.dl`).
+- **`fstore` (`fmir/hm/store/`):** BLAKE3 `spec_id` / alpha-еквивалентен `body_id` / `proof_id`, zero-GC append-only журнал с BLAKE3 checksum, `AffectedCallers` impact analysis и заявки по ефекти.
 
 **Следващи цели (избор):**
-1. **`fstore`** — content-addressed хранилище (`spec_id` / `body_id` / `proof_id` с `blake3`) + заявки върху `.fms` графа.
-2. **Суспендиращи one-shot continuations (`cont.start` / `cont.yield` / `cont.resume`)** в self-hosted `K1b` + I/O хендлъри (`epoll` / `io_uring`).
-3. **Прехвърляне на всички тестове в `check.py` директно към `K1b`** (пълно отпадане на `fms2zig` от тестовия цикъл, остава само за еднократно `K1a`).
-4. **Самоприлагане на Стълб #4 (`datalog` с решетки) вътре в самия `fmir`/`fverify`** (реални интервали за `refine` и memory tiers `Stack ⊑ Region ⊑ Pool ⊑ Heap`).
+1. Останалите таргети (Windows PE `.exe`, RISC-V 64, AArch64, Wasm, RP2040/AVR, SPIR-V).
+2. Тънък `std/linux` + `std/windows` слой от ефект-хендлъри (`@console.Out`, `@fs.*`, `@net.*`, `@clock.*`) + `io_uring`/`epoll` върху `cont.*`.
+3. Новият `ZeroGo` начисто като фронтенд `Go → .fms` (проверен срещу запазения `testdata/` корпус).
 
 ## Готово е, когато
 
