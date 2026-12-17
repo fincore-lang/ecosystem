@@ -56,7 +56,8 @@
 | Хранилището като източник вместо текста | [STORE.md](proposals/STORE.md) |
 | Компилаторът да ползва собствените си възможности докрай: анализи като „кой сочи към какво“ с правила на Datalog вместо ръчен код, области, ефекти, договори | Този ред. Прави се след неподвижната точка, пакет по пакет, с нова неподвижна точка след всяка смяна |
 | Генерични функции, модули, числа с дроб в текста | [SELFHOST.md](proposals/SELFHOST.md) |
-| Истински E-Graph оптимизатор (`fcodegen/opt/egraph.fms`) — union-find e-класове, hash-consing, equality saturation и cost-based extraction (без промени в `.fms`) | Следваща задача веднага след ELF64/DWARF дебъг символите |
+| Истински E-Graph оптимизатор (`fcodegen/opt/egraph.fms`) — union-find e-класове, hash-consing, equality saturation и cost-based extraction (без промени в `.fms`) | В процес (след ELF64/DWARF) |
+| Оптимизаторска поредица Opt-1..Opt-6 (`fcodegen` / `fmir/verify`, 0 промени в `.fms` синтаксиса и 0 `.zig`): 1) Andersen Escape → Stack Promotion, 2) Linear Scan Register Allocation, 3) Inlining на малки функции, 4) Dead Function Elimination, 5) Flix-lattice Bounds Check Elimination (BCE), 6) x86-64 Peephole / ISLE (`cmp+jcc`, `lea`, redundant `mov`) | Активна опашка веднага след E-Graph (1 → 2 → 3 → 4 → 5 → 6, всяка с `K1b == K1c` и `before/after` метрики) |
 
 ## Следващата цел
 
