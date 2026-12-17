@@ -32,7 +32,7 @@ x64 = root / "fcodegen/x64"
 hm = mir / "highmir"
 hm_core = [hm / f for f in ("types.fms", "int.fms", "graph.fms", "aggregate.fms", "float.fms", "eval.fms")]
 hm_all = [*hm_core, *(hm / f for f in ("effect.fms", "text.fms", "parse.fms", "validate.fms", "layout.fms", "lower.fms"))]
-x64_lib = [*ir_lib, *frame_lib, *(opt / f for f in ("types.fms", "egraph.fms", "andersen.fms", "opt.fms")),
+x64_lib = [*ir_lib, *frame_lib, *(opt / f for f in ("types.fms", "inline.fms", "egraph.fms", "andersen.fms", "opt.fms")),
            *(x64 / f for f in ("types.fms", "minst.fms", "elf.fms", "lower.fms", "regalloc.fms")),
            root / "fcodegen/fmt/pe64.fms"]
 hello_fms = root / "fmir/examples/hello.fms"
@@ -47,7 +47,7 @@ cases = {
     "frame": [*ir_lib, *frame_lib, frame / "frame_test.fms"],
     "eval": [*ir_lib, ("notest", mir / "softfloat/softfloat.fms"),
              *(ev / f for f in ("types.fms", "memory.fms", "fiber.fms", "run.fms", "eval_test.fms"))],
-    "opt": [*ir_lib, *(opt / f for f in ("types.fms", "egraph.fms", "andersen.fms", "opt.fms", "opt_test.fms"))],
+    "opt": [*ir_lib, *(opt / f for f in ("types.fms", "inline.fms", "egraph.fms", "andersen.fms", "opt.fms", "opt_test.fms"))],
     "x64": [*ir_lib, *frame_lib,
             *(x64 / f for f in ("types.fms", "minst.fms", "elf.fms", "types_test.fms", "minst_test.fms", "elf_test.fms"))],
     "highmir0": [*ir_lib, *hm_core, hm / "a_highmir0_test.fms"],
