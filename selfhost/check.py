@@ -234,3 +234,69 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
         raise SystemExit(f"blake3_from_k1b failed: rc={b3_res.returncode}, dots={len(b3_res.stdout)}")
     sha_b3 = hashlib.sha256(b3_k1b.stdout).hexdigest()
     print(f"native_blake3 (via K1b): native Linux x64 ELF64 PASS (31/31, bytes={len(b3_k1b.stdout)}, sha256={sha_b3})", flush=True)
+
+    # Prove K1b directly on algebraic effects & static refine (zero fms2zig!):
+    # 1) fmir/examples/hello.fms -> native ELF64 printing "Hello, world!\n" (exit 0)
+    hello_k1b_res = subprocess.run([str(k1b_bin)], input=hello_fms.read_bytes(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+    if hello_k1b_res.returncode != 0 or len(hello_k1b_res.stdout) < 4096:
+        raise SystemExit(f"K1b hello.fms compile failed: rc={hello_k1b_res.returncode}, bytes={len(hello_k1b_res.stdout)}")
+    hello_k1b_bin = Path(scratch) / "hello_from_k1b"
+    hello_k1b_bin.write_bytes(hello_k1b_res.stdout)
+    os.chmod(hello_k1b_bin, 0o755)
+    hello_k1b_run = subprocess.run([str(hello_k1b_bin)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+    if hello_k1b_run.returncode != 0 or hello_k1b_run.stdout != b"Hello, world!\n":
+        raise SystemExit(f"hello_from_k1b failed: rc={hello_k1b_run.returncode}, out={hello_k1b_run.stdout!r}")
+    print(f"native_hello_effects (via K1b): Hello, world! PASS (exit=0, bytes={len(hello_k1b_res.stdout)})", flush=True)
+
+    # 2) effects_test.fms + hello.fms (without @main) -> native ELF64 passing all 7/7 tests!
+    hello_nomain, skip_main, mdepth = [], False, 0
+    for ln in hello_fms.read_text().splitlines():
+        if not skip_main and ln.startswith("(func @main"):
+            skip_main = True
+            mdepth = ln.count("(") - ln.count(")")
+            continue
+        if skip_main:
+            mdepth += ln.count("(") - ln.count(")")
+            if mdepth <= 0:
+                skip_main = False
+            continue
+        hello_nomain.append(ln)
+    eff_all_src = ((mir / "effects/effects_test.fms").read_text() + "\n" + "\n".join(hello_nomain) + "\n").encode()
+    eff_k1b_res = subprocess.run([str(k1b_bin)], input=eff_all_src, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+    if eff_k1b_res.returncode != 0 or len(eff_k1b_res.stdout) < 4096:
+        raise SystemExit(f"K1b effects_test compile failed: rc={eff_k1b_res.returncode}, bytes={len(eff_k1b_res.stdout)}")
+    eff_k1b_bin = Path(scratch) / "effects_from_k1b"
+    eff_k1b_bin.write_bytes(eff_k1b_res.stdout)
+    os.chmod(eff_k1b_bin, 0o755)
+    eff_k1b_run = subprocess.run([str(eff_k1b_bin)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+    if eff_k1b_run.returncode != 0 or eff_k1b_run.stdout != b"." * 7:
+        raise SystemExit(f"effects_from_k1b failed: rc={eff_k1b_run.returncode}, dots={len(eff_k1b_run.stdout)}")
+    print(f"native_effects (via K1b): native Linux x64 ELF64 PASS (7/7, bytes={len(eff_k1b_res.stdout)})", flush=True)
+
+    # 3) Negative static checks directly through K1b (one-shot resume, effect soundness, static refine):
+    k1b_neg = [
+        ("multi-shot resume",
+         b"(effect @bad.Choice (op flip {:ret u32}))\n"
+         b"(func @main {:ret u8}\n"
+         b"  (let r u32 (handle (perform @bad.Choice.flip)\n"
+         b"    [@bad.Choice (op flip [] k (resume k 1) (resume k 2))]))\n"
+         b"  (ret 0))\n"),
+        ("unhandled effect",
+         b"(effect @bad.Log (op emit {:params [[x u32]] :ret u32}))\n"
+         b"(func @main {:ret u8}\n"
+         b"  (let r u32 (perform @bad.Log.emit 1))\n"
+         b"  (ret 0))\n"),
+        ("refine fd=3 violation",
+         b"(effect @linux.Syscall (op write {:params [[fd (refine u8 (<= 1 self 2))] [msg str]] :ret usize}))\n"
+         b"(func @main {:ret u8 :effects [@linux.Syscall]}\n"
+         b"  (let n usize (perform @linux.Syscall.write 3 (text \"hi\")))\n"
+         b"  (ret 0))\n"),
+        ("refine div-zero violation",
+         b"(func @safeDiv {:params [[a u64] [b (refine u64 (!= self 0))]] :ret u64} (ret (div a b)))\n"
+         b"(func @main {:ret u8} (let q u64 (call @safeDiv 10 0)) (ret 0))\n"),
+    ]
+    for label, code in k1b_neg:
+        rn = subprocess.run([str(k1b_bin)], input=code, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+        if rn.returncode == 0:
+            raise SystemExit(f"K1b negative test '{label}' unexpectedly succeeded")
+    print(f"K1b static checks: rejected {len(k1b_neg)}/{len(k1b_neg)} invalid programs (one-shot, effects, refine)", flush=True)
