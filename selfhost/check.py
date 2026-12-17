@@ -59,6 +59,9 @@ cases = {
     "effects": [mir / "effects/effects_test.fms", ("nomain", hello_fms)],
     "datalog": [mir / "datalog/datalog_test.fms"],
     "stream": [mir / "stream/stream_test.fms"],
+    "store": [*ir_lib, ("notest", mir / "blake3/blake3.fms"), *hm_core,
+              *(hm / f for f in ("effect.fms", "text.fms", "parse.fms", "validate.fms")),
+              *(mir / "store" / f for f in ("identity.fms", "store.fms", "store_test.fms"))],
 }
 
 
