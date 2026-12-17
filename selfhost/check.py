@@ -300,3 +300,30 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
         if rn.returncode == 0:
             raise SystemExit(f"K1b negative test '{label}' unexpectedly succeeded")
     print(f"K1b static checks: rejected {len(k1b_neg)}/{len(k1b_neg)} invalid programs (one-shot, effects, refine)", flush=True)
+
+    # 4) Pillar #4: Datalog with monotone lattices (:min, :max, :or) + stratified negation via K1b!
+    dl_src = (mir / "datalog/datalog_test.fms").read_bytes()
+    dl_k1b_res = subprocess.run([str(k1b_bin)], input=dl_src, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+    if dl_k1b_res.returncode != 0 or len(dl_k1b_res.stdout) < 4096:
+        raise SystemExit(f"K1b datalog_test compile failed: rc={dl_k1b_res.returncode}, bytes={len(dl_k1b_res.stdout)}")
+    dl_k1b_bin = Path(scratch) / "datalog_from_k1b"
+    dl_k1b_bin.write_bytes(dl_k1b_res.stdout)
+    os.chmod(dl_k1b_bin, 0o755)
+    dl_k1b_run = subprocess.run([str(dl_k1b_bin)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+    if dl_k1b_run.returncode != 0 or dl_k1b_run.stdout != b"." * 4:
+        raise SystemExit(f"datalog_from_k1b failed: rc={dl_k1b_run.returncode}, dots={len(dl_k1b_run.stdout)}")
+    print(f"native_datalog (via K1b): native Linux x64 ELF64 PASS (4/4, bytes={len(dl_k1b_res.stdout)})", flush=True)
+
+    # Negative test: unstratifiable recursion through (not ...) must be statically rejected by K1b!
+    bad_dl = (
+        b"(datalog @bad.cycle\n"
+        b"  {:inputs  [(rel seed [x u32])]\n"
+        b"   :outputs [(rel p [x u32])]\n"
+        b"   :budget  {:max-tuples 64}}\n"
+        b"  (rule (p x) (seed x) (not (p x))))\n"
+        b"(func @main {:ret u8} (ret 0))\n"
+    )
+    bad_dl_res = subprocess.run([str(k1b_bin)], input=bad_dl, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+    if bad_dl_res.returncode == 0:
+        raise SystemExit("K1b negative test 'unstratifiable datalog negation' unexpectedly succeeded")
+    print("K1b datalog stratification check: rejected negative cycle through (not ...)", flush=True)
