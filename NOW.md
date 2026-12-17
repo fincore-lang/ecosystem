@@ -37,6 +37,7 @@
 | Новият ZeroGo, вход от Go, корпусът на Go | [ROADMAP.md](ROADMAP.md), [knowledge](knowledge/README.md) |
 | Памет за програми от Go, анализ с Datalog | [MEMORY.md](proposals/MEMORY.md), [knowledge/01-memory-placement.md](knowledge/01-memory-placement.md) |
 | Хранилището като източник вместо текста | [STORE.md](proposals/STORE.md) |
+| Компилаторът да ползва собствените си възможности докрай: анализи като „кой сочи към какво“ с правила на Datalog вместо ръчен код, области, ефекти, договори | Този ред. Прави се след неподвижната точка, пакет по пакет, с нова неподвижна точка след всяка смяна |
 | Генерични функции, модули, числа с дроб в текста | [SELFHOST.md](proposals/SELFHOST.md) |
 
 ## Следващата цел
