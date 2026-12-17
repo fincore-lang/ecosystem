@@ -117,11 +117,19 @@ def strip_forms(text, prefixes):
 def read_part(item):
     if isinstance(item, tuple):
         kind, path = item
+        body = path.read_text()
         if kind == "notest":
-            return strip_forms(path.read_text(), ("func @test.", "(func @test."))
-        if kind == "nomain":
-            return strip_forms(path.read_text(), ("(func @main",))
-    return item.read_text()
+            body = strip_forms(body, ("func @test.", "(func @test."))
+        elif kind == "nomain":
+            body = strip_forms(body, ("(func @main",))
+    else:
+        path = item
+        body = path.read_text()
+    try:
+        rel = path.resolve().relative_to(root)
+    except ValueError:
+        rel = path
+    return f"; #file {rel}\n" + body
 
 
 def compile_k1(compiler_bin, src_bytes, out_path, timeout=30):
