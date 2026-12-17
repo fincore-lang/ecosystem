@@ -1,5 +1,6 @@
 """Run independent High-MIR (.fms) packages via fms2zig + Zig 0.17.1."""
 from pathlib import Path
+import hashlib
 import os
 import shutil
 import struct
@@ -190,21 +191,46 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
             raise SystemExit(f"{ename} failed: got rc={eres.returncode} (want {want_rc}), out={eres.stdout!r} (want {want_out!r})")
         print(f"{ename}: native Linux x64 ELF64 PASS (exit={eres.returncode}, bytes={elen})", flush=True)
 
-    # K1a self-hosted compiler: compile blake3.fms natively to Linux x64 ELF64 and run all 31 tests!
-    k1a_src = Path(scratch) / "k1a_driver.fms"
-    k1a_zig = Path(scratch) / "k1a_driver.zig"
-    k1a_bin = Path(scratch) / "k1a_driver"
-    k1a_src.write_text("\n".join(read_part(f) for f in [*x64_lib, *hm_all, x64 / "k1a_driver.fms"]))
+    # K1 3-stage self-hosting bootstrap: K1a -> K1b -> K1c (byte-for-byte fixed point!)
+    # Plus K1b natively compiling blake3.fms (31/31 PASS, identical SHA-256 to K1a)!
+    k1a_src = Path(scratch) / "compiler.fms"
+    k1a_zig = Path(scratch) / "k1a.zig"
+    k1a_bin = Path(scratch) / "k1a"
+    compiler_text = "\n".join(read_part(f) for f in [*x64_lib, *hm_all, x64 / "k1a_driver.fms"])
+    k1a_src.write_text(compiler_text)
     subprocess.run([str(fms2zig_bin), "build", str(k1a_src), "-o", str(k1a_zig)], check=True)
     subprocess.run([*zig, "build-exe", *opt_flags, str(k1a_zig), f"-femit-bin={k1a_bin}"], check=True)
+
+    # Stage 1: K1a (from fms2zig) compiles compiler.fms -> K1b (native Linux x64 ELF64)
+    compiler_bytes = compiler_text.encode()
+    k1b_res = subprocess.run([str(k1a_bin)], input=compiler_bytes, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+    if k1b_res.returncode != 0 or len(k1b_res.stdout) < 4096:
+        raise SystemExit(f"K1a -> K1b failed: rc={k1b_res.returncode}, bytes={len(k1b_res.stdout)}")
+    k1b_bin = Path(scratch) / "k1b"
+    k1b_bin.write_bytes(k1b_res.stdout)
+    os.chmod(k1b_bin, 0o755)
+    sha_k1b = hashlib.sha256(k1b_res.stdout).hexdigest()
+
+    # Stage 2: K1b (100% native, zero Zig/fms2zig!) compiles compiler.fms -> K1c (native Linux x64 ELF64)
+    k1c_res = subprocess.run([str(k1b_bin)], input=compiler_bytes, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+    if k1c_res.returncode != 0 or len(k1c_res.stdout) < 4096:
+        raise SystemExit(f"K1b -> K1c failed: rc={k1c_res.returncode}, bytes={len(k1c_res.stdout)}")
+    sha_k1c = hashlib.sha256(k1c_res.stdout).hexdigest()
+    if sha_k1b != sha_k1c:
+        raise SystemExit(f"K1 fixed-point mismatch: sha256(K1b)={sha_k1b} != sha256(K1c)={sha_k1c}")
+    print(f"K1 fixed-point: K1a -> K1b == K1c PASS (bytes={len(k1b_res.stdout)}, sha256={sha_k1b})", flush=True)
+
+    # Prove K1b on real program: blake3.fms -> native ELF64 (31/31 PASS & identical to K1a!)
     b3_in = (mir / "blake3/blake3.fms").read_bytes()
-    k1a_res = subprocess.run([str(k1a_bin)], input=b3_in, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
-    if k1a_res.returncode != 0 or len(k1a_res.stdout) < 4096:
-        raise SystemExit(f"k1a blake3 compile failed: rc={k1a_res.returncode}, bytes={len(k1a_res.stdout)}")
-    b3_native = Path(scratch) / "blake3_native"
-    b3_native.write_bytes(k1a_res.stdout)
+    b3_k1a = subprocess.run([str(k1a_bin)], input=b3_in, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    b3_k1b = subprocess.run([str(k1b_bin)], input=b3_in, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    if b3_k1a.returncode != 0 or b3_k1b.returncode != 0 or b3_k1a.stdout != b3_k1b.stdout:
+        raise SystemExit(f"K1b blake3 compile mismatch: rc_a={b3_k1a.returncode}, rc_b={b3_k1b.returncode}")
+    b3_native = Path(scratch) / "blake3_from_k1b"
+    b3_native.write_bytes(b3_k1b.stdout)
     os.chmod(b3_native, 0o755)
     b3_res = subprocess.run([str(b3_native)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
     if b3_res.returncode != 0 or b3_res.stdout != b"." * 31:
-        raise SystemExit(f"blake3_native failed: rc={b3_res.returncode}, dots={len(b3_res.stdout)}")
-    print(f"native_blake3: native Linux x64 ELF64 PASS (31/31, bytes={len(k1a_res.stdout)})", flush=True)
+        raise SystemExit(f"blake3_from_k1b failed: rc={b3_res.returncode}, dots={len(b3_res.stdout)}")
+    sha_b3 = hashlib.sha256(b3_k1b.stdout).hexdigest()
+    print(f"native_blake3 (via K1b): native Linux x64 ELF64 PASS (31/31, bytes={len(b3_k1b.stdout)}, sha256={sha_b3})", flush=True)
