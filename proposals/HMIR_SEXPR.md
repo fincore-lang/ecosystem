@@ -156,6 +156,41 @@
   - **Истинско суспендиране** → сваля се до Low-fMIR one-shot delimited continuations (`cont.start` / `cont.yield` / `cont.resume`).
 - Самата операционна система е най-външният хендлър на таргетния ефект (`@linux.Syscall`); unit тестовете затварят приложния ефект (`@console.Out`) с чист mock хендлър (нула ефекти).
 
+### 2.7 Петте ортогонални стълба на `.fms` (финална архитектура, 17.12.2026)
+
+| # | Концепция | Форми в `.fms` | Чиста математика | Роля |
+|---|---|---|---|---|
+| **1** | **Крайни данни и договори** | `type`, `const`, `refine` | Крайни множества + предикати | Типове, `refine` граници, `spec_id`/`proof_id` |
+| **2** | **Последователно изчисление** | `func`, `let`, `if`, `loop`, `region` | Структуриран ANF | Алгоритми, памет, 3 машинни ефекта (`State`, `Alloc`, `Unsafe`) |
+| **3** | **Ефекти и контролен поток** | `effect`, `perform`, `handle`, `resume` | One-shot алгебрични ефекти → delimited continuations | ОС/I/O, грешки, фибри, кросплатформени хендлъри (0 вградени ОС ефекти) |
+| **4** | **Логически анализ до неподвижна точка** | `datalog` (с решетки тип Flix) | Монотонни решетки (`lub`: `:min`, `:max`, `:or`, `:interval`, `:tier`) | `fverify` (интервали за `refine`, memory tiers `Stack ⊑ Region ⊑ Pool ⊑ Heap`, alias/escape), графи |
+| **5** | **Поточна конкурентност във времето** | `stream` (DBSP + Lustre) | Z-Sets (`+1`/`-1` делти) + синхронни стъпки (`window`, `delay`) | Конкурентност без корутини, аудио/DSP, телеметрия, сървърна обработка с точен RAM бюджет |
+
+#### Стълб #4 — `(datalog ...)` с монотонни решетки (Flix модел)
+Безвремево извеждане до неподвижна точка. Всяка релация може да има ключови колони и опционална решетъчна колона (`:min`, `:max`, `:or`), сливана чрез `lub`:
+```lisp
+(datalog @graph.shortest
+  {:inputs  [(rel edge [u u32 v u32 w u32])]
+   :outputs [(rel dist [u u32 v u32] {:lattice :min :type u32})]
+   :budget  {:max-tuples 4096}}
+  (rule (dist x y w)       (edge x y w))
+  (rule (dist x z (+ d w)) (dist x y d) (edge y z w)))
+```
+
+#### Стълб #5 — `(stream ...)` (DBSP Z-Sets + Lustre dataflow)
+Инкрементална поточна конкурентност във времето с прозорци (`:window-ms`) и автоматични `-1` изтривания:
+```lisp
+(stream @fraud.detect
+  {:inputs  [(rel transfer    [from u64 to u64] {:window-ms 60000})
+             (rel sanctioned  [acc u64])
+             (rel whitelisted [acc u64])]
+   :outputs [(rel alert       [acc u64])]
+   :budget  {:max-tuples 65536}}
+  (rule (tainted x) (sanctioned x))
+  (rule (tainted y) (tainted x) (transfer x y))
+  (rule (alert x)   (tainted x) (not (whitelisted x))))
+```
+
 ---
 
 ## 3. План за преход на 5 етапа (без загуба на текущия напредък)

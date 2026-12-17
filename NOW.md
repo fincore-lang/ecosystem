@@ -6,11 +6,13 @@
 
 ## Целта
 
-**K1 е достигнат (17.12.2026):** `K1a → K1b == K1c` (`595,869 B`, `sha256=48cbe350...`, 13/13 пакета, 154/154 теста, `K1b → blake3.fms` 31/31 PASS).
+**Постигнато (17.12.2026):**
+- **K1 неподвижна точка:** `K1a → K1b == K1c` (`662,302 B`, байт по байт идентични, 0 `.fc` файла във `fmir`/`fcodegen`/`fsolve`, зелен GitHub CI).
+- **Стълбове #1–#3 на `.fms` (100% в self-hosted `K1b`, 0 реда Zig):** данни + статични `refine` проверки, структуриран ANF с 3 машинни ефекта (`State`, `Alloc`, `Unsafe`), one-shot алгебрични ефекти (`effect`/`perform`/`handle`/`resume` — tail-resumptive + abort, `hello.fms` и `effects_test.fms` 7/7 PASS нативно през `K1b`).
 
-Текущи две цели подред:
-1. **Изчистване на стария `.fc` код** от `fmir`, `fcodegen` и `fsolve` (остават само `.fms`, `fms2zig` оракулът и самокомпилиращият се `K1b`; `fverify` остава справочник до преноса му, а `zerogo` и `finc` остават замразени архиви).
-2. **Пълни one-shot алгебрични ефекти (`effect`/`perform`/`handle`/`resume`) + статична `refine` проверка** директно в self-hosted `K1b` (за да компилира `hello.fms` и `effects_test.fms` нативно до ELF64 без `fms2zig`), със запазена неподвижна точка `K1b == K1c`.
+**Текуща цел — Стълб #4 (5-стълбова архитектура в [HMIR_SEXPR.md](proposals/HMIR_SEXPR.md#27-петте-ортогонални-стълба-на-fms-финална-архитектура-17122026)):**
+1. **`datalog` с монотонни решетки (тип Flix)** директно в self-hosted `K1b` (100% на `.fms`, `fms2zig` замразен): парсване, стратификация/валидация и lowering на `(datalog ...)` с `:min` / `:max` / `:or` решетки и `:budget {:max-tuples N}` до нативен x64 ELF64 (най-къс път + memory-tier/escape анализ `Stack ⊑ Region ⊑ Pool ⊑ Heap`), със запазена неподвижна точка `K1b == K1c`.
+2. **След Стълб #4:** Стълб #5 (`stream` — DBSP Z-Sets + Lustre dataflow), суспендиращи one-shot continuations (`cont.*`) и `fstore`.
 
 ## Готово е, когато
 
