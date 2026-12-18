@@ -337,6 +337,31 @@ def check_application(compiler):
     infinite = start + init + "(loop [] (next)) (ret 0))"
     if probe(infinite, forever=True)["bump"] != "5016":
         raise SystemExit("one-time initialization of a nonallocating endless loop")
+    nested = (loop.replace("(let x", "(loop [[j u32 0]] (if (>= j 2) (do (break))) (let x")
+                  .replace("(next (add.wrap i", "(next (add.wrap j 1))) (next (add.wrap i"))
+    row = probe(nested, exit_code=0, limit=True)
+    if row["bump"] != "216" or row["headers_in_bump"] != "96" or row["arena_reserve"] != "8192":
+        raise SystemExit(f"nested bounded loop proof mismatch: {row}")
+    # Multi-latch loop (2 paths to next iteration with proven positive steps) and multi-carry loop:
+    two_latch = (start + "(loop [[i u32 0] [acc u32 0]] (if (>= i 4) (do (break))) "
+                 "(let x (slice u8) (new_slice 9 9)) (store (addr x [0]) 42) "
+                 "(if (= acc 0) (do (next (add.wrap i 1) 1)) (do (next (add.wrap i 1) 0)))) (ret 0))")
+    row = probe(two_latch, exit_code=0, limit=True)
+    if row["bump"] != "128" or [(x[4], x[7]) for x in row["loops"]] != [(4, 1)]:
+        raise SystemExit(f"multi-latch loop proof mismatch: {row}")
+    # Multi-latch with asymmetric positive steps (min=1, max=2): upper bound 4 visits, no wrap.
+    asym_latch = two_latch.replace("(next (add.wrap i 1) 0)", "(next (add.wrap i 2) 0)")
+    row = probe(asym_latch, exit_code=0, limit=True)
+    if row["bump"] != "128" or [(x[4], x[7]) for x in row["loops"]] != [(4, 1)]:
+        raise SystemExit(f"asymmetric multi-latch loop proof mismatch: {row}")
+    # Preceding bounded loop with monotone-nonincreasing carry variable bounding a follow-up loop:
+    carry_bound = (start + "(loop [[s u32 0] [w i32 3]] (if (>= s 3) (do "
+                   "(loop [[r i32 0]] (if (> r w) (do (break))) "
+                   "(let x (slice u8) (new_slice 9 9)) (store (addr x [0]) 42) (next (add.wrap r 1))) (break))) "
+                   "(if (= s 1) (do (next (add.wrap s 1) w)) (do (next (add.wrap s 1) (sub.wrap w 1))))) (ret 0))")
+    row = probe(carry_bound, exit_code=0, limit=True)
+    if row["bump"] != "128" or [(x[4], x[7]) for x in row["loops"]] != [(4, 1)]:
+        raise SystemExit(f"carry-bounded loop proof mismatch: {row}")
     for bad in (
         loop.replace("i 1)", "i 0)"),
         loop.replace("u32 0", "u32 4294967294").replace("i 3", "i 4294967295").replace("i 1)", "i 2)"),
@@ -344,8 +369,14 @@ def check_application(compiler):
         loop.replace("(next", "(if (= i 1) (do (next i))) (next"),
         loop.replace("(loop", init + "(loop").replace("i 3", "i (convert.wrap (load (addr init [4999])))"),
         loop.replace("i 1", "i (convert.wrap (load (addr x [0])))"),
-        loop.replace("(let x", "(loop [[j u32 0]] (if (>= j 2) (do (break))) (let x")
+        # Unbounded inner loop inside bounded outer loop must stay Unknown
+        loop.replace("(let x", "(loop [[j u32 0]] (if (>= j (convert.wrap (load (addr init [0])))) (do (break))) (let x")
+            .replace("(loop [[i", init + "(loop [[i")
             .replace("(next (add.wrap i", "(next (add.wrap j 1))) (next (add.wrap i"),
+        # Multi-latch where one latch wraps u32 must stay Unknown
+        two_latch.replace("(next (add.wrap i 1) 0)", "(next (add.wrap i 4294967295) 0)"),
+        # Carry variable that INCREASES (not monotone-nonincreasing) must stay Unknown
+        carry_bound.replace("(sub.wrap w 1)", "(add.wrap w 1)"),
     ):
         probe(bad, "Unknown", "loop-bump-multiplicity")
     # Two mutually exclusive 1.2 GB requests do not prove a capacity violation.
