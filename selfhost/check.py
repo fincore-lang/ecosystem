@@ -600,6 +600,21 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
         if r_ord.returncode != 0 or r_ord.stdout != bytes_b:
             raise SystemExit(f"K1b codegen-order={order} diverged from forward (rc={r_ord.returncode}, bytes={len(r_ord.stdout)} vs {len(bytes_b)})")
     print(f"K1b codegen order independence: forward == reverse == evenodd PASS (sha256={sha_k1b})", flush=True)
+    # Phase 3.2: Multi-threaded Linux OS threads (--jobs=2, --jobs=4 x5 stress, --jobs=4 --mem-report, invalid --jobs refusal).
+    for bad_jobs in ("--jobs=0", "--jobs=9", "--jobs=x"):
+        rb = subprocess.run([str(k1b_bin), bad_jobs], input=b"(func @main {:ret u8} (ret 0))", capture_output=True, timeout=15)
+        if rb.returncode != 5 or rb.stdout:
+            raise SystemExit(f"invalid {bad_jobs} not refused cleanly: rc={rb.returncode}")
+    for j in (2, 4):
+        reps = 5 if j == 4 else 1
+        for rep in range(reps):
+            rj = subprocess.run([str(k1b_bin), f"--jobs={j}"], input=compiler_bytes, capture_output=True, timeout=60)
+            if rj.returncode != 0 or rj.stdout != bytes_b:
+                raise SystemExit(f"K1b --jobs={j} rep={rep} diverged from --jobs=1 (rc={rj.returncode}, bytes={len(rj.stdout)} vs {len(bytes_b)})")
+    rm4 = subprocess.run([str(k1b_bin), "--jobs=4", "--mem-report"], input=compiler_bytes, capture_output=True, timeout=60)
+    if rm4.returncode != 0 or rm4.stdout != bytes_b or b"total_ram=" not in rm4.stderr:
+        raise SystemExit(f"K1b --jobs=4 --mem-report mismatch (rc={rm4.returncode})")
+    print(f"K1b multi-threaded codegen: --jobs=1 == --jobs=2 == --jobs=4 (5x) + --mem-report PASS (sha256={sha_k1b})", flush=True)
 
     # 2. Compile & run ALL 15 test packages directly via native K1b (zero Zig calls!)
     total_tests = 0
@@ -821,7 +836,11 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
         r_ord = subprocess.run([str(k1b_bin), f"--codegen-order={order}"], input=tetris_linux_src, capture_output=True, timeout=30)
         if r_ord.returncode != 0 or r_ord.stdout != tl_bytes:
             raise SystemExit(f"tetris-linux codegen-order={order} diverged from forward")
-    print(f"tetris-linux (via K1b): PASS ({sz_tl} B, ELF64 dyn libxcb.so.1 + libvulkan.so.1, headless rc=0, order-independent)", flush=True)
+    for j in (2, 4):
+        rj = subprocess.run([str(k1b_bin), f"--jobs={j}"], input=tetris_linux_src, capture_output=True, timeout=30)
+        if rj.returncode != 0 or rj.stdout != tl_bytes:
+            raise SystemExit(f"tetris-linux --jobs={j} diverged from --jobs=1 (rc={rj.returncode})")
+    print(f"tetris-linux (via K1b): PASS ({sz_tl} B, ELF64 dyn libxcb.so.1 + libvulkan.so.1, headless rc=0, order+jobs4 identical)", flush=True)
 
     # 8b. tetris-windows.exe (native Windows x64 PE32+ GUI: kernel32.dll + user32.dll + vulkan-1.dll)
     tetris_win_src = (
@@ -844,7 +863,11 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
         r_ord = subprocess.run([str(k1b_bin), f"--codegen-order={order}"], input=tetris_win_src, capture_output=True, timeout=30)
         if r_ord.returncode != 0 or r_ord.stdout != tw_bytes:
             raise SystemExit(f"tetris-windows codegen-order={order} diverged from forward")
-    print(f"tetris-windows.exe (via K1b): PASS ({sz_tw} B, PE32+ GUI kernel32.dll + user32.dll + vulkan-1.dll, order-independent)", flush=True)
+    for j in (2, 4):
+        rj = subprocess.run([str(k1b_bin), f"--jobs={j}"], input=tetris_win_src, capture_output=True, timeout=30)
+        if rj.returncode != 0 or rj.stdout != tw_bytes:
+            raise SystemExit(f"tetris-windows --jobs={j} diverged from --jobs=1 (rc={rj.returncode})")
+    print(f"tetris-windows.exe (via K1b): PASS ({sz_tw} B, PE32+ GUI kernel32.dll + user32.dll + vulkan-1.dll, order+jobs4 identical)", flush=True)
 
     if output := os.environ.get("K1B_OUT"):
         shutil.copy(k1b_bin, output)
