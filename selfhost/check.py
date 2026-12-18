@@ -288,31 +288,101 @@ def check_application(compiler):
     literal = probe(start + '(let x (slice u8) (bytes_of (text "abc"))) ' + read)
     if (literal["rodata"], literal["bump"], literal["headers_in_bump"]) != ("8", "16", "16"):
         raise SystemExit("literal storage or hidden header missing")
-    local = probe(start + "(let x (slice u8) (new_slice 9 9)) (store (addr x [0]) 42) " + read)
-    if local["bump"] != "16":
-        raise SystemExit("promoted buffer charged twice or fat header missing")
+    local = probe(start + "(let x (slice u8) (new_slice 9 9)) (store (addr x [0]) 42) " + read, exit_code=42, limit=True)
+    if local["bump"] != "0" or local["headers_in_bump"] != "0":
+        raise SystemExit(f"expected local buffer and fat header promoted to stack: {local}")
     helper = ("(func @mk {:params [[n usize]] :ret (slice u8) :effects [Alloc State]} "
               "(if (= n 0) (do (ret (new_slice 1 1)))) (ret (new_slice 9 9))) ")
     calls = start + "(let x (slice u8) (call @mk 9)) "
     once = probe(helper + calls + read, exit_code=0)
     twice = probe(helper + calls + "(let y (slice u8) (call @mk 9)) "
                   "(ret (add.wrap (load (addr x [0])) (load (addr y [0])))))", exit_code=0)
-    # Forward branch sum: align8(1) + align8(9) + two fat headers per invocation.
-    if once["bump"] != "56" or twice["bump"] != "112" or twice["headers_in_bump"] != "64":
-        raise SystemExit("direct call multiplicity lost")
+    # Forward branch sum: align8(1) + align8(9) = 24 B per invocation (fat headers sret-promoted to caller stack).
+    if once["bump"] != "24" or twice["bump"] != "48" or twice["headers_in_bump"] != "0":
+        raise SystemExit(f"direct call multiplicity lost: once={once} twice={twice}")
     probe(helper.replace("9 9", "n n") + calls + read, "Unknown", "dynamic-bump-count")
-    # Every visit requests align8(9) + 16. The preheader slot is promoted.
+    # Iteration-local small slice in a loop promotes both buffer and fat header to stack (0 B bump).
+    local_loop = (start + "(loop [[i u32 0]] (if (>= i 3) (do (break))) "
+                  "(let x (slice u8) (new_slice 9 9)) (store (addr x [0]) 42) "
+                  "(next (add.wrap i 1))) (ret 0))")
+    row = probe(local_loop, exit_code=0, limit=True)
+    if row["bump"] != "0" or row["arena_reserve"] != "4096" or row["loops"]:
+        raise SystemExit(f"expected iteration-local loop slice promoted to stack: {row}")
+    # Phase 2.8 positive: 1000-iter loop calling sret struct & slice callees -> 0 B bump, 4096 B mmap, RLIMIT_AS.
+    sret_loop = (
+        "(type @P28Pair (struct [a u64] [b u64])) "
+        "(type @P28Buf (struct [data (array u8 8)])) "
+        "(global @p28_buf @P28Buf) "
+        "(func @p28_mk {:params [[x u64]] :ret @P28Pair} (ret (make x (add.wrap x 1)))) "
+        "(func @p28_view {:params [[b (ptr @P28Buf)] [off usize]] :ret (slice u8) :effects [State]} "
+        "(if (>= off 8) (do (ret (slice (addr b .data) 0 0 0)))) (ret (slice (addr b .data) off 8 8))) "
+        + start
+        + "(let g (ptr @P28Buf) (var_addr @p28_buf)) (store (addr g .data [0]) 1) "
+        + "(let sum u64 (loop [[i u64 0] [acc u64 0]] (if (>= i 1000) (do (break acc))) "
+        + "(let p @P28Pair (call @p28_mk i)) "
+        + "(let v (slice u8) (call @p28_view g 0)) "
+        + "(let inc u64 (add.wrap (sub.wrap (field p .b) (field p .a)) (convert.wrap (load (addr v [0]))))) "
+        + "(next (add.wrap i 1) (add.wrap acc inc)))) "
+        + "(ret (if (= sum 2000) (do (yield 42)) (do (yield 1)))))"
+    )
+    row = probe(sret_loop, exit_code=42, limit=True)
+    if row["bump"] != "0" or row["headers_in_bump"] != "0" or row["arena_reserve"] != "8192" or row["loops"]:
+        raise SystemExit(f"expected 0 B bump for 1000-iter sret struct+slice loop: {row}")
+    # Pure 1000-iter sret struct loop (no globals) -> 0 B bump AND minimal 4096 B mmap reserve under RLIMIT_AS.
+    sret_min = (
+        "(type @P28Pair (struct [a u64] [b u64])) "
+        "(func @p28_mk {:params [[x u64]] :ret @P28Pair} (ret (make x (add.wrap x 1)))) "
+        "(func @main {:ret u8} "
+        "(let sum u64 (loop [[i u64 0] [acc u64 0]] (if (>= i 1000) (do (break acc))) "
+        "(let p @P28Pair (call @p28_mk i)) "
+        "(next (add.wrap i 1) (add.wrap acc (sub.wrap (field p .b) (field p .a)))))) "
+        "(ret (if (= sum 1000) (do (yield 42)) (do (yield 1)))))"
+    )
+    row = probe(sret_min, exit_code=42, limit=True)
+    if row["bump"] != "0" or row["arena_reserve"] != "4096" or row["loops"]:
+        raise SystemExit(f"expected 0 B bump and 4096 B mmap for 1000-iter sret loop: {row}")
+    # Phase 2.8 negative 1: loop storing (new) pointers into an array ptrs[i]=p MUST NOT promote to shared stack slot.
+    alias_arr_loop = (
+        start
+        + "(let ptrs (ptr (array (ptr u64) 4)) (new)) "
+        + "(loop [[i usize 0]] (if (>= i 3) (do (break))) "
+        + "(let p (ptr u64) (new)) (store p (add.wrap (convert.wrap i) 10)) "
+        + "(store (addr ptrs [i]) p) (next (add.wrap i 1))) "
+        + "(let a u64 (load (load (addr ptrs [0])))) "
+        + "(let b u64 (load (load (addr ptrs [1])))) "
+        + "(let c u64 (load (load (addr ptrs [2])))) "
+        + "(if (= a b) (do (ret 99))) "
+        + "(ret (convert.wrap (add.wrap a (add.wrap b c)))))"
+    )
+    row = probe(alias_arr_loop, exit_code=33, limit=True)
+    if int(row["bump"]) < 24:
+        raise SystemExit(f"loop array-aliased alloc was unsafely promoted: {row}")
+    # Phase 2.8 negative 2: loop carrying a pointer to local (new) to the next iteration MUST NOT promote to shared stack slot.
+    carry_ptr_loop = (
+        start
+        + "(let initp (ptr u64) (new)) (store initp 0) "
+        + "(let tot u64 (loop [[i u64 0] [prev (ptr u64) initp] [acc u64 0]] "
+        + "(if (>= i 3) (do (break acc))) "
+        + "(let cur (ptr u64) (new)) (store cur (add.wrap i 20)) "
+        + "(let pv u64 (load prev)) "
+        + "(next (add.wrap i 1) cur (add.wrap acc pv)))) "
+        + "(ret (convert.wrap tot)))"
+    )
+    row = probe(carry_ptr_loop, exit_code=41, limit=True)
+    if int(row["bump"]) < 24:
+        raise SystemExit(f"loop-carried pointer alloc was unsafely promoted: {row}")
+    # Every visit requests 4104 B (> AndMaxAllocBytes=4096 -> stays on R15 bump; fat header is stack-promoted).
     loop = (start + "(loop [[i u32 0]] (if (>= i 3) (do (break))) "
-            "(let x (slice u8) (new_slice 9 9)) (store (addr x [0]) 42) "
+            "(let x (slice u8) (new_slice 4104 4104)) (store (addr x [0]) 42) "
             "(next (add.wrap i 1))) (ret 0))")
     for n in (0, 1, 3):
         row = probe(loop.replace("i 3", f"i {n}"), exit_code=0)
-        if any(x[7] for x in row["loops"]) or int(row["bump"]) != n * 32 or [x[2:5] for x in row["loops"]] != [[32, 16, n]]:
-            raise SystemExit("incorrect loop visit count")
+        if any(x[7] for x in row["loops"]) or int(row["bump"]) != n * 4104 or [x[2:5] for x in row["loops"]] != [[4104, 0, n]]:
+            raise SystemExit(f"incorrect loop visit count: {row}")
     stepped = loop.replace("u32 0", "usize 2").replace("i 3", "i 11").replace("i 1)", "i 4)")
-    if probe(stepped, exit_code=0)["bump"] != "96":
+    if probe(stepped, exit_code=0)["bump"] != "12312":
         raise SystemExit("expected three steps with overshoot")
-    multi = loop.replace("i 3", "i 4").replace("9 9", "9000 9000").replace("x [0]", "x [8999]")
+    multi = loop.replace("i 3", "i 4").replace("4104 4104", "9000 9000").replace("x [0]", "x [8999]")
     if probe(multi, exit_code=0, limit=True)["arena_reserve"] != "40960":
         raise SystemExit("multi-page loop reservation")
     for early in (multi.replace("(let x", "(if (= i 1) (do (break))) (let x"),
@@ -320,47 +390,47 @@ def check_application(compiler):
         row = probe(early, exit_code=0, limit=True)
         if row["arena_reserve"] != "40960" or [(x[4], x[7]) for x in row["loops"]] != [(4, 1)]:
             raise SystemExit("early exit requires a four-visit upper bound")
-    called = helper + loop.replace("(new_slice 9 9)", "(call @mk 9)")
+    called = helper + loop.replace("(new_slice 4104 4104)", "(call @mk 9)")
     row = probe(called, exit_code=0)
-    if row["bump"] != "168" or row["headers_in_bump"] != "96":
-        raise SystemExit("callee or its headers charged incorrectly")
+    if row["bump"] != "72" or row["headers_in_bump"] != "0":
+        raise SystemExit(f"callee or its headers charged incorrectly: {row}")
     init = "(let init (slice u8) (new_slice 5000 5000)) (store (addr init [4999]) 42) "
     finish = "(ret (load (addr init [4999])))"
     for src in (loop.replace("(loop", init + "(loop").replace("(ret 0)", finish),
                 loop.replace("(ret 0)", init + finish)):
-        if probe(src, exit_code=42)["bump"] != "5112":
+        if probe(src, exit_code=42)["bump"] != "17312":
             raise SystemExit("one-shot block was scaled with the loop")
     guard = '(let tag (slice u8) (bytes_of (text "abc"))) (store (addr init [0]) (load (addr tag [0]))) '
     row = probe(loop.replace("(loop", init + "(loop").replace("(if (>=", guard + "(if (>="), exit_code=0)
-    if row["bump"] != "5176" or sorted(x[4] for x in row["loops"]) != [3, 4]:
-        raise SystemExit("final guard visit not charged")
+    if row["bump"] != "17376" or sorted(x[4] for x in row["loops"]) != [3, 4]:
+        raise SystemExit(f"final guard visit not charged: {row}")
     infinite = start + init + "(loop [] (next)) (ret 0))"
-    if probe(infinite, forever=True)["bump"] != "5016":
+    if probe(infinite, forever=True)["bump"] != "5000":
         raise SystemExit("one-time initialization of a nonallocating endless loop")
     nested = (loop.replace("(let x", "(loop [[j u32 0]] (if (>= j 2) (do (break))) (let x")
                   .replace("(next (add.wrap i", "(next (add.wrap j 1))) (next (add.wrap i"))
     row = probe(nested, exit_code=0, limit=True)
-    if row["bump"] != "216" or row["headers_in_bump"] != "96" or row["arena_reserve"] != "8192":
+    if row["bump"] != "24624" or row["headers_in_bump"] != "0" or row["arena_reserve"] != "32768":
         raise SystemExit(f"nested bounded loop proof mismatch: {row}")
     # Multi-latch loop (2 paths to next iteration with proven positive steps) and multi-carry loop:
     two_latch = (start + "(loop [[i u32 0] [acc u32 0]] (if (>= i 4) (do (break))) "
-                 "(let x (slice u8) (new_slice 9 9)) (store (addr x [0]) 42) "
+                 "(let x (slice u8) (new_slice 4104 4104)) (store (addr x [0]) 42) "
                  "(if (= acc 0) (do (next (add.wrap i 1) 1)) (do (next (add.wrap i 1) 0)))) (ret 0))")
     row = probe(two_latch, exit_code=0, limit=True)
-    if row["bump"] != "128" or [(x[4], x[7]) for x in row["loops"]] != [(4, 1)]:
+    if row["bump"] != "16416" or [(x[4], x[7]) for x in row["loops"]] != [(4, 1)]:
         raise SystemExit(f"multi-latch loop proof mismatch: {row}")
     # Multi-latch with asymmetric positive steps (min=1, max=2): upper bound 4 visits, no wrap.
     asym_latch = two_latch.replace("(next (add.wrap i 1) 0)", "(next (add.wrap i 2) 0)")
     row = probe(asym_latch, exit_code=0, limit=True)
-    if row["bump"] != "128" or [(x[4], x[7]) for x in row["loops"]] != [(4, 1)]:
+    if row["bump"] != "16416" or [(x[4], x[7]) for x in row["loops"]] != [(4, 1)]:
         raise SystemExit(f"asymmetric multi-latch loop proof mismatch: {row}")
     # Preceding bounded loop with monotone-nonincreasing carry variable bounding a follow-up loop:
     carry_bound = (start + "(loop [[s u32 0] [w i32 3]] (if (>= s 3) (do "
                    "(loop [[r i32 0]] (if (> r w) (do (break))) "
-                   "(let x (slice u8) (new_slice 9 9)) (store (addr x [0]) 42) (next (add.wrap r 1))) (break))) "
+                   "(let x (slice u8) (new_slice 4104 4104)) (store (addr x [0]) 42) (next (add.wrap r 1))) (break))) "
                    "(if (= s 1) (do (next (add.wrap s 1) w)) (do (next (add.wrap s 1) (sub.wrap w 1))))) (ret 0))")
     row = probe(carry_bound, exit_code=0, limit=True)
-    if row["bump"] != "128" or [(x[4], x[7]) for x in row["loops"]] != [(4, 1)]:
+    if row["bump"] != "16416" or [(x[4], x[7]) for x in row["loops"]] != [(4, 1)]:
         raise SystemExit(f"carry-bounded loop proof mismatch: {row}")
     for bad in (
         loop.replace("i 1)", "i 0)"),
@@ -398,7 +468,7 @@ def check_application(compiler):
     roots = big.replace("@main", "@test.NAME").replace(" 42)", " 0)")
     if probe(roots.replace("NAME", "a") + " " + roots.replace("NAME", "b"), exit_code=0)["arena_reserve"] != "16384":
         raise SystemExit("independent test roots must reuse arena pages")
-    reject(start + "(let x (slice u8) (new_slice 1 4294963200)) " + read, "arena-capacity-exceeded")
+    reject(start + "(let x (slice u8) (new_slice 1 4294963208)) " + read, "arena-capacity-exceeded")
     reject(start + "(let x (slice u64) (new_slice 1 2305843009213693953)) "
            "(ret (convert.wrap (load (addr x [0])))))", "arena-capacity-exceeded")
     reject(start + "(let x (ptr (array u8 2147483648)) (new)) " + read, "signed-bump-immediate-overflow")
@@ -435,14 +505,18 @@ def check_mem_report(compiler, src, binary, label):
     if proof["total_ram"] != "Unknown" or (label == "cont" and proof["reason"] != "fiber-lifetime-unproven"):
         raise SystemExit(f"{label}: unexpected application proof")
     if label == "K1b" or label.startswith("tetris-"):
-        expected = ("ir.StrPool.Intern", 127, 32, 32768) if label == "K1b" else ("tetris.fits", 201, 232, 4)
         loops = proof["loops"]
-        if not any((bytes.fromhex(funcs[f][0]).decode(), line, each, n) == expected and upper
-                   for _, f, each, _, n, _, line, upper in loops):
-            raise SystemExit(f"{label}: missing upper bound for {expected}")
+        loop_fns = {bytes.fromhex(funcs[f][0]).decode() for _, f, *_ in loops}
+        if label == "K1b":
+            if "ir.StrPool.Intern" in loop_fns:
+                raise SystemExit(f"{label}: ir.StrPool.Intern should have 0 B loop bump after Phase 2.8")
+        else:
+            hot = {"tetris.fits", "tetris.lockAndClear", "tetris.ghostY", "tetris.rotate"}
+            if hot & loop_fns:
+                raise SystemExit(f"{label}: Tetris hot loops should have 0 B loop bump after Phase 2.8: {hot & loop_fns}")
         unknown = sum(x[4] is None for x in loops)
         upper = sum(x[7] for x in loops)
-        table = next(line for line in lines if line.startswith("cost_table "))
+        table = next((line for line in lines if line.startswith("cost_table ")), "cost_table none")
         print(f"{label} loops: upper={upper} exact={len(loops)-unknown-upper} unknown={unknown} {table}", flush=True)
     roots = [row for row in lines if row.startswith("root ")]
     rows = [row for row in lines if row.startswith(("root ", "fn="))]
