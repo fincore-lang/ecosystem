@@ -749,6 +749,59 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
         rr = subprocess.run([str(exe)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
         return exe, rr.returncode
 
+    # NSlice must trap during construction even when its result is dead.
+    def slice_case(name, setup, ends, expected, kind="(slice u8)", result="(convert.wrap (len s))"):
+        src = ("(func @main {:ret u8 :effects [Alloc State]} " + setup
+               + f" (let s {kind} (slice a {ends})) (ret {result}))")
+        exe, code = run_native_fms("view_" + name, src)
+        if code != expected:
+            raise SystemExit(f"slice {name}: exit {code}, expected {expected}")
+        return exe
+
+    buf = "(let a (slice u8) (new_slice 4 4))"
+    arr = "(let a (ptr (array u8 4)) (new))"
+    for label, setup, kind in (
+        ("array", "(let a (array u8 4) (zero))", "(slice u8)"),
+        ("ptr", arr, "(slice u8)"), ("slice", buf, "(slice u8)"),
+        ("text", '(let a str (text "abcd"))', "str"),
+        ("bytes", '(let a bytes (bytes_of (text "abcd")))', "bytes"),
+    ):
+        slice_case(label + "_empty", setup, "4 4", 0, kind)
+        slice_case(label + "_past", setup, "1 5", -4, kind, "0")
+    clean = slice_case("cap", arr, "1 3 4", 2)
+    slice_case("value", buf + " (store (addr a [2]) 42)", "1 3 4", 42, result="(load (addr s [1]))")
+    zero_buf = "(let a (slice u8) (new_slice 0 0))"
+    slice_case("zero", zero_buf, "0 0 0", 0)
+    slice_case("zero_bad", zero_buf, "0 1", -4, result="0")
+    nested = "(let b (slice u8) (new_slice 8 8)) (let a (slice u8) (slice b 2 5 7))"
+    slice_case("nested", nested, "1 3", 2)
+    slice_case("nested_bad", nested, "0 4", -4, result="0")
+    for tag, ends in (("order", "3 2"), ("short_cap", "1 3 2"), ("long_cap", "0 2 5"),
+                      ("max", "0 18446744073709551615"), ("negative", "(sub.wrap 0 1) 3")):
+        slice_case(tag, buf, ends, -4, result="0")
+    raw = "(let a (ptr u8) (new))"
+    slice_case("raw", raw, "0 1", 1)
+    slice_case("raw_neg", raw + " (let n i16 (sub.wrap 0 1))", "n n", -4, result="0")
+    slice_case("raw_wrap", raw, "0 18446744073709551615", -4, result="0")
+    slice_case("scale_wrap", "(let a (ptr u64) (new))", "0 2305843009213693952", -4, "(slice u64)", "0")
+    dynamic = (buf + " (store (addr a [0]) END) (let n u8 (load (addr a [0])))"
+               " (let lo i32 1) (let cap u32 4)")
+    slice_case("mixed", dynamic.replace("END", "4"), "lo n cap", 3)
+    trapped = slice_case("mixed_bad", dynamic.replace("END", "5"), "lo n cap", -4, result="0")
+    for ends in ("0", "0 1 2 3", "false 1"):
+        bad = f"(func @main {{:ret u8 :effects [Alloc State]}} {buf} (let s (slice u8) (slice a {ends})) (ret 0))"
+        rejected = subprocess.run([str(k1b_bin)], input=bad.encode(), capture_output=True, timeout=10)
+        if rejected.returncode not in (2, 3) or rejected.stdout:
+            raise SystemExit(f"invalid slice operands accepted: {ends}")
+    if shutil.which("objdump"):
+        def user_code(exe):
+            listing = subprocess.check_output(["objdump", "-d", str(exe)], text=True, timeout=10)
+            return listing.split("<main>:", 1)[1]
+        code = user_code(trapped)
+        if "ud2" in user_code(clean) or "ud2" not in code or "\tja " not in code:
+            raise SystemExit("unexpected slice trap in disassembly")
+    print("Slice construction: inclusive endpoints, cap, nested views, widths, overflow and unused results PASS", flush=True)
+
     arr_tpl = (
         "(func @get {:params [[a (ptr (array u64 4))] [i usize]] :ret u64 :effects [State]} "
         "(ret (load (addr a [i])))) "
