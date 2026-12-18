@@ -57,7 +57,7 @@ cases = {
     "highmir2": [*ir_lib, ("notest", mir / "softfloat/softfloat.fms"),
                  *(ev / f for f in ("types.fms", "memory.fms", "fiber.fms", "run.fms")),
                  *hm_all, hm / "c_lower_test.fms"],
-    "x64_e2e": [*x64_lib, *hm_all, x64 / "x64_e2e_test.fms"],
+    "x64_e2e": [*x64_lib, *hm_all, x64 / "loops.fms", x64 / "memory.fms", x64 / "x64_e2e_test.fms"],
     "effects": [mir / "effects/effects_test.fms", ("nomain", hello_fms)],
     "datalog": [mir / "datalog/datalog_test.fms"],
     "stream": [mir / "stream/stream_test.fms"],
@@ -197,8 +197,17 @@ def mmap_length(binary):
 def read_memory(page, lines, binary):
     raw = page.split("<script type=application/json id=memory>", 1)[1].split("</script>", 1)[0]
     data = json.loads(raw)
-    status, why, total, ro, link, rw, runtime, bump, headers, owner, file, line, site, layout_type, reserve = data[-1]
+    status, why, total, ro, link, rw, runtime, bump, headers, owner, file, line, site, layout_type, reserve, loops = data[-1]
     result = dict(pair.split("=", 1) for row in lines[:2] for pair in row.split() if "=" in pair)
+    text_loops = [dict(pair.split("=", 1) for pair in line.split() if "=" in pair)
+                  for line in lines if line.startswith("loop_block=")]
+    if len(loops) != len(text_loops):
+        raise SystemExit("HTML and text loop counts disagree")
+    for (bid, fid, each, hdr, visits, _, _), row in zip(loops, text_loops):
+        if ([bid, fid, each, hdr] != [int(row[k]) for k in ("loop_block", "fn", "bump_per_visit", "headers_per_visit")]
+                or row["visits"] != ("Unknown" if visits is None else str(visits))):
+            raise SystemExit("HTML and text loop evidence disagree")
+    result["loops"] = loops
     state = bytes.fromhex(status).decode()
     reason = bytes.fromhex(why).decode()
     if (result["total_ram"] != state or result.get("reason", "proven") != reason
@@ -230,7 +239,7 @@ def check_application(compiler):
     def restrict_address_space():
         resource.setrlimit(resource.RLIMIT_AS, (8 << 20, 8 << 20))
 
-    def probe(src, state="Bounded", reason="proven", exit_code=None, limit=False):
+    def probe(src, state="Bounded", reason="proven", exit_code=None, limit=False, forever=False):
         with tempfile.TemporaryDirectory() as work:
             page = Path(work) / "app.html"
             res = subprocess.run([compiler, "--report-html=" + str(page), "--mem-report"],
@@ -243,10 +252,16 @@ def check_application(compiler):
             if "(new_slice 9000 9000)" in src and (not any(a[4] == 9000 for a in data[9])
                     or not any(" bytes=9000 " in line for line in lines)):
                 raise SystemExit("constant large allocation missing from site list")
-            if exit_code is not None:
+            if exit_code is not None or forever:
                 exe = Path(work) / "probe"
                 exe.write_bytes(plain.stdout)
                 exe.chmod(0o700)
+                if forever:
+                    try:
+                        subprocess.run([exe], capture_output=True, timeout=0.1, preexec_fn=restrict_address_space)
+                    except subprocess.TimeoutExpired:
+                        return row
+                    raise SystemExit("expected endless nonallocating loop to keep running")
                 run = subprocess.run([exe], capture_output=True, timeout=5,
                                      preexec_fn=restrict_address_space if limit else None)
                 if run.returncode != exit_code:
@@ -285,8 +300,53 @@ def check_application(compiler):
     if once["bump"] != "56" or twice["bump"] != "112" or twice["headers_in_bump"] != "64":
         raise SystemExit("direct call multiplicity lost")
     probe(helper.replace("9 9", "n n") + calls + read, "Unknown", "dynamic-bump-count")
-    probe(start + "(loop [[i u32 0]] (if (>= i 3) (do (break))) (let x (slice u8) (new_slice 9 9)) "
-          "(store (addr x [0]) 42) (next (add.wrap i 1))) (ret 0))", "Unknown", "loop-bump-multiplicity")
+    # Every visit requests align8(9) + 16. The preheader slot is promoted.
+    loop = (start + "(loop [[i u32 0]] (if (>= i 3) (do (break))) "
+            "(let x (slice u8) (new_slice 9 9)) (store (addr x [0]) 42) "
+            "(next (add.wrap i 1))) (ret 0))")
+    for n in (0, 1, 3):
+        row = probe(loop.replace("i 3", f"i {n}"), exit_code=0)
+        if int(row["bump"]) != n * 32 or [x[2:5] for x in row["loops"]] != [[32, 16, n]]:
+            raise SystemExit("incorrect loop visit count")
+    stepped = loop.replace("u32 0", "usize 2").replace("i 3", "i 11").replace("i 1)", "i 4)")
+    if probe(stepped, exit_code=0)["bump"] != "96":
+        raise SystemExit("expected three steps with overshoot")
+    multi = loop.replace("i 3", "i 4").replace("9 9", "9000 9000").replace("x [0]", "x [8999]")
+    if probe(multi, exit_code=0, limit=True)["arena_reserve"] != "40960":
+        raise SystemExit("multi-page loop reservation")
+    called = helper + loop.replace("(new_slice 9 9)", "(call @mk 9)")
+    row = probe(called, exit_code=0)
+    if row["bump"] != "168" or row["headers_in_bump"] != "96":
+        raise SystemExit("callee or its headers charged incorrectly")
+    init = "(let init (slice u8) (new_slice 5000 5000)) (store (addr init [4999]) 42) "
+    finish = "(ret (load (addr init [4999])))"
+    for src in (loop.replace("(loop", init + "(loop").replace("(ret 0)", finish),
+                loop.replace("(ret 0)", init + finish)):
+        if probe(src, exit_code=42)["bump"] != "5112":
+            raise SystemExit("one-shot block was scaled with the loop")
+    guard = '(let tag (slice u8) (bytes_of (text "abc"))) (store (addr init [0]) (load (addr tag [0]))) '
+    row = probe(loop.replace("(loop", init + "(loop").replace("(if (>=", guard + "(if (>="), exit_code=0)
+    if row["bump"] != "5176" or sorted(x[4] for x in row["loops"]) != [3, 4]:
+        raise SystemExit("final guard visit not charged")
+    infinite = start + init + "(loop [] (next)) (ret 0))"
+    if probe(infinite, forever=True)["bump"] != "5016":
+        raise SystemExit("one-time initialization of a nonallocating endless loop")
+    for bad in (
+        loop.replace("i 1)", "i 0)"),
+        loop.replace("u32 0", "u32 4294967294").replace("i 3", "i 4294967295").replace("i 1)", "i 2)"),
+        loop.replace("u32 0", "i32 2147483646").replace("i 3", "i 2147483647").replace("i 1)", "i 2)"),
+        loop.replace("(let x", "(if (= i 1) (do (break))) (let x"),
+        loop.replace("(loop", init + "(loop").replace("i 3", "i (convert.wrap (load (addr init [4999])))"),
+        loop.replace("i 1", "i (convert.wrap (load (addr x [0])))"),
+        loop.replace("(let x", "(loop [[j u32 0]] (if (>= j 2) (do (break))) (let x")
+            .replace("(next (add.wrap i", "(next (add.wrap j 1))) (next (add.wrap i"),
+    ):
+        probe(bad, "Unknown", "loop-bump-multiplicity")
+    # Two mutually exclusive 1.2 GB requests do not prove a capacity violation.
+    probe(called.replace("1 1)", "1200000000 1200000000)").replace("9 9)", "1200000000 1200000000)"),
+          "Unknown", "analysis-range-limit")
+    probe(loop.replace("i 3", "i 200000000"), "Unknown", "analysis-range-limit")
+    print("Loop costs: visits, calls, headers, one-shot blocks, mmap and negative cases PASS", flush=True)
     probe("(func @main {:ret u8} (ret (call @main)))", "Unknown", "unbounded-recursion")
     probe(start + "(let x (slice u8) (new_slice 1 2147483648)) " + read, "Unknown", "analysis-range-limit")
     big = start + "(let x (slice u8) (new_slice 9000 9000)) (store (addr x [8999]) 42) (ret (load (addr x [8999]))))"
@@ -386,7 +446,7 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
     k1a_src = scratch_dir / "compiler.fms"
     k1a_zig = scratch_dir / "k1a.zig"
     k1a_bin = scratch_dir / "k1a"
-    common = "\n".join(read_part(f) for f in [*x64_lib, *hm_all, x64 / "k1a_driver.fms", x64 / "memory.fms", x64 / "mem_report.fms"])
+    common = "\n".join(read_part(f) for f in [*x64_lib, *hm_all, x64 / "k1a_driver.fms", x64 / "loops.fms", x64 / "memory.fms", x64 / "mem_report.fms"])
     # The frozen stage-0 bridge calls a zero-argument entry. Native ELF receives argc/argv.
     k1a_src.write_text(common + "\n" + read_part(x64 / "bootstrap_main.fms"))
     native = ("html_report.fms", "k1_main.fms")
