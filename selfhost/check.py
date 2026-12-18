@@ -740,6 +740,76 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
             raise SystemExit(f"K1b negative test '{label}' unexpectedly succeeded")
     print(f"K1b static checks: rejected {len(k1b_neg)}/{len(k1b_neg)} invalid programs (one-shot, effects, builtin-3, refine, datalog, stream)", flush=True)
 
+    # 5b. Runtime bounds checks & Opt-5 BCE elimination (fixed arrays + slices + objdump 0 ud2 check)
+    def run_native_fms(name, src_text):
+        exe = scratch_dir / f"bce_{name}"
+        rc_c, _, _ = compile_k1(k1b_bin, src_text.encode(), exe, timeout=15)
+        if rc_c != 0:
+            raise SystemExit(f"bce_{name} compile failed: rc={rc_c}")
+        rr = subprocess.run([str(exe)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+        return exe, rr.returncode
+
+    arr_tpl = (
+        "(func @get {:params [[a (ptr (array u64 4))] [i usize]] :ret u64 :effects [State]} "
+        "(ret (load (addr a [i])))) "
+        "(func @main {:ret u8 :effects [Alloc State]} "
+        "(let a (ptr (array u64 4)) (new)) (store (addr a [3]) 42) "
+        "(ret (convert.wrap (call @get a IDX))))"
+    )
+    _, rc_ok = run_native_fms("arr_ok", arr_tpl.replace("IDX", "3"))
+    if rc_ok != 42:
+        raise SystemExit(f"array in-bounds [N-1] returned {rc_ok}, expected 42")
+    for tag, idx in (("arr_oob_n", "4"), ("arr_oob_max", "18446744073709551615"), ("arr_oob_neg", "(sub.wrap 0 1)")):
+        _, rc_oob = run_native_fms(tag, arr_tpl.replace("IDX", idx))
+        if rc_oob != -4:
+            raise SystemExit(f"{tag} did not trap with SIGILL (-4): got rc={rc_oob}")
+
+    sl_tpl = (
+        "(func @get {:params [[s (slice u8)] [i usize]] :ret u8 :effects [State]} "
+        "(ret (load (addr s [i])))) "
+        "(func @main {:ret u8 :effects [Alloc State]} "
+        "(let s (slice u8) (new_slice 4 4)) (store (addr s [3]) 42) "
+        "(ret (call @get s IDX)))"
+    )
+    _, rc_ok = run_native_fms("sl_ok", sl_tpl.replace("IDX", "3"))
+    if rc_ok != 42:
+        raise SystemExit(f"slice in-bounds [N-1] returned {rc_ok}, expected 42")
+    for tag, idx in (("sl_oob_n", "4"), ("sl_oob_max", "18446744073709551615"), ("sl_oob_neg", "(sub.wrap 0 1)")):
+        _, rc_oob = run_native_fms(tag, sl_tpl.replace("IDX", idx))
+        if rc_oob != -4:
+            raise SystemExit(f"{tag} did not trap with SIGILL (-4): got rc={rc_oob}")
+
+    bce_clean_src = (
+        "(func @sum_arr {:params [[a (ptr (array u64 8))] [k usize]] :ret u64 :effects [State]} "
+        "(let m u64 (load (addr a [(bit_and k 7)]))) "
+        "(ret (loop [[i usize 0] [acc u64 m]] (if (>= i 8) (do (break acc))) "
+        "(next (add.wrap i 1) (add.wrap acc (load (addr a [i]))))))) "
+        "(func @sum_sl {:params [[b (slice u8)]] :ret u64 :effects [State]} "
+        "(let n usize (len b)) "
+        "(ret (loop [[i usize 0] [acc u64 0]] (if (>= i n) (do (break acc))) "
+        "(next (add.wrap i 1) (add.wrap acc (convert.wrap (load (addr b [i])))))))) "
+        "(func @main {:ret u8 :effects [Alloc State]} "
+        "(let a (ptr (array u64 8)) (new)) (store (addr a [5]) 20) "
+        "(let b (slice u8) (new_slice 8 8)) (store (addr b [7]) 2) "
+        "(ret (convert.wrap (add.wrap (call @sum_arr a 13) (call @sum_sl b)))))"
+    )
+    bce_exe, rc_bce = run_native_fms("bce_clean", bce_clean_src)
+    if rc_bce != 42:
+        raise SystemExit(f"bce_clean returned {rc_bce}, expected 42")
+    if shutil.which("objdump"):
+        od = subprocess.run(["objdump", "-d", str(bce_exe)], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
+        # _start carries its own ud2 for the mmap-failure path; user functions must have none.
+        cur_fn = None
+        bad_traps = []
+        for ln in od.stdout.splitlines():
+            if ln.endswith(">:"):
+                cur_fn = ln.split("<", 1)[1].rsplit(">:", 1)[0]
+            elif cur_fn and cur_fn != "_start" and ("\tud2" in ln or " ud2" in ln):
+                bad_traps.append(f"{cur_fn}: {ln.strip()}")
+        if bad_traps:
+            raise SystemExit("bce_clean still emitted ud2 trap despite proven bounds:\n" + "\n".join(bad_traps))
+    print("Bounds safety & Opt-5 BCE: array/slice [N-1] PASS, OOB [N]/[UINT64_MAX]/[-1] SIGILL trap PASS, proven loops 0 ud2 PASS", flush=True)
+
     # 6. Validate SPIR-V 1.3 shaders with official Khronos spirv-val (if installed)
     if shutil.which("spirv-val"):
         spv_drv_src = "\n".join([
