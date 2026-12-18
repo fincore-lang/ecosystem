@@ -180,10 +180,24 @@ def check_html_paths(compiler):
         print("HTML: paths, escaping, short write and stdout PASS", flush=True)
 
 
-def read_memory(page, lines):
+def mmap_length(binary):
+    # Decode the Linux bootstrap at e_entry through its PT_LOAD mapping.
+    entry, phoff = struct.unpack_from("<QQ", binary, 24)
+    entsize, count = struct.unpack_from("<HH", binary, 54)
+    for i in range(count):
+        kind, _, off, base, _, size = struct.unpack_from("<IIQQQQ", binary, phoff + entsize * i)
+        if kind == 1 and base <= entry < base + size:
+            pc = off + entry - base
+            if binary[pc:pc+7] != bytes.fromhex("48 31 ed 31 ff 48 be"):
+                raise SystemExit("unexpected Linux mmap bootstrap")
+            return struct.unpack_from("<Q", binary, pc + 7)[0]
+    raise SystemExit("missing entry load segment")
+
+
+def read_memory(page, lines, binary):
     raw = page.split("<script type=application/json id=memory>", 1)[1].split("</script>", 1)[0]
     data = json.loads(raw)
-    status, why, total, ro, link, rw, runtime, bump, headers, owner, file, line, site, layout_type = data[-1]
+    status, why, total, ro, link, rw, runtime, bump, headers, owner, file, line, site, layout_type, reserve = data[-1]
     result = dict(pair.split("=", 1) for row in lines[:2] for pair in row.split() if "=" in pair)
     state = bytes.fromhex(status).decode()
     reason = bytes.fromhex(why).decode()
@@ -191,6 +205,11 @@ def read_memory(page, lines):
             or [ro, link, rw, runtime] != [int(result[k]) for k in ("rodata", "link_data", "zero_globals", "runtime")]
             or runtime != 4096 or state not in ("Bounded", "Unknown", "Refused")):
         raise SystemExit("HTML and text application bounds disagree")
+    policy = "proven" if state == "Bounded" else "fallback-unproven"
+    expected = ((runtime + rw + bump + 4095) & ~4095) if state == "Bounded" else (64 << 20 if data[1] else 4 << 30)
+    if (reserve != expected or reserve != int(result["arena_reserve"]) or result["arena_policy"] != policy
+            or (not data[1] and mmap_length(binary) != reserve)):
+        raise SystemExit("incorrect arena immediate, policy or report")
     if state == "Bounded":
         stack = int(next(tok.split("=")[1] for tok in lines[3].split() if tok.startswith("stack_bytes=")))
         if (total != int(result["total_bytes"]) or bump != int(result["bump"])
@@ -206,18 +225,47 @@ def read_memory(page, lines):
 
 
 def check_application(compiler):
-    def probe(src, state="Bounded", reason="proven"):
+    import resource
+
+    def restrict_address_space():
+        resource.setrlimit(resource.RLIMIT_AS, (8 << 20, 8 << 20))
+
+    def probe(src, state="Bounded", reason="proven", exit_code=None, limit=False):
         with tempfile.TemporaryDirectory() as work:
             page = Path(work) / "app.html"
             res = subprocess.run([compiler, "--report-html=" + str(page), "--mem-report"],
                                  input=src.encode(), capture_output=True, check=True, timeout=15)
-            _, row = read_memory(page.read_text(), res.stderr.decode().splitlines())
+            plain = subprocess.run([compiler], input=src.encode(), capture_output=True, check=True, timeout=15)
+            if plain.stdout != res.stdout or plain.stderr:
+                raise SystemExit("reports changed compilation")
+            lines = res.stderr.decode().splitlines()
+            data, row = read_memory(page.read_text(), lines, res.stdout)
+            if "(new_slice 9000 9000)" in src and (not any(a[4] == 9000 for a in data[9])
+                    or not any(" bytes=9000 " in line for line in lines)):
+                raise SystemExit("constant large allocation missing from site list")
+            if exit_code is not None:
+                exe = Path(work) / "probe"
+                exe.write_bytes(plain.stdout)
+                exe.chmod(0o700)
+                run = subprocess.run([exe], capture_output=True, timeout=5,
+                                     preexec_fn=restrict_address_space if limit else None)
+                if run.returncode != exit_code:
+                    raise SystemExit(f"arena executable returned {run.returncode}, expected {exit_code}")
             if row["total_ram"] != state or row.get("reason", "proven") != reason:
                 raise SystemExit(f"unexpected application proof {row} for {src}")
             return row
 
+    def reject(src, reason):
+        with tempfile.TemporaryDirectory() as work:
+            page = Path(work) / "bad.html"
+            for flags in ([], ["--mem-report", f"--report-html={page}"]):
+                res = subprocess.run([compiler, *flags], input=("; #file overflow.fms\n" + src).encode(), capture_output=True, timeout=15)
+                if (res.returncode != 7 or res.stdout or page.exists() or b"total_ram=Refused" not in res.stderr
+                        or reason.encode() not in res.stderr or b" at=overflow.fms:1" not in res.stderr):
+                    raise SystemExit(f"unsafe allocation not refused cleanly: {res.stderr!r}")
+
     empty = "(func @main {:ret u8} (ret 0))"
-    if probe(empty)["total_bytes"] != "4112" or probe("(global @a u8) " + empty)["total_bytes"] != "4120":
+    if probe(empty, exit_code=0, limit=True)["total_bytes"] != "4112" or probe("(global @a u8) " + empty)["total_bytes"] != "4120":
         raise SystemExit("expected 4096 runtime + 16 stack + optionally 8 aligned global bytes")
     start = "(func @main {:ret u8 :effects [Alloc State]} "
     read = "(ret (load (addr x [0]))))"
@@ -230,9 +278,9 @@ def check_application(compiler):
     helper = ("(func @mk {:params [[n usize]] :ret (slice u8) :effects [Alloc State]} "
               "(if (= n 0) (do (ret (new_slice 1 1)))) (ret (new_slice 9 9))) ")
     calls = start + "(let x (slice u8) (call @mk 9)) "
-    once = probe(helper + calls + read)
+    once = probe(helper + calls + read, exit_code=0)
     twice = probe(helper + calls + "(let y (slice u8) (call @mk 9)) "
-                  "(ret (add.wrap (load (addr x [0])) (load (addr y [0])))))")
+                  "(ret (add.wrap (load (addr x [0])) (load (addr y [0])))))", exit_code=0)
     # Forward branch sum: align8(1) + align8(9) + two fat headers per invocation.
     if once["bump"] != "56" or twice["bump"] != "112" or twice["headers_in_bump"] != "64":
         raise SystemExit("direct call multiplicity lost")
@@ -240,15 +288,35 @@ def check_application(compiler):
     probe(start + "(loop [[i u32 0]] (if (>= i 3) (do (break))) (let x (slice u8) (new_slice 9 9)) "
           "(store (addr x [0]) 42) (next (add.wrap i 1))) (ret 0))", "Unknown", "loop-bump-multiplicity")
     probe("(func @main {:ret u8} (ret (call @main)))", "Unknown", "unbounded-recursion")
-    probe(start + "(let x (slice u8) (new_slice 1 2147483648)) " + read, "Refused", "memory-range-overflow")
+    probe(start + "(let x (slice u8) (new_slice 1 2147483648)) " + read, "Unknown", "analysis-range-limit")
+    big = start + "(let x (slice u8) (new_slice 9000 9000)) (store (addr x [8999]) 42) (ret (load (addr x [8999]))))"
+    if probe(big, exit_code=42, limit=True)["arena_reserve"] != "16384":
+        raise SystemExit("wrong multi-page reserve")
+    probe(big.replace("9000", "16777216"), exit_code=125, limit=True)
+    double = helper.replace("9 9", "9000 9000") + calls + (
+        "(let y (slice u8) (call @mk 9)) (store (addr x [8999]) 18) (store (addr y [8999]) 24) "
+        "(ret (add.wrap (load (addr x [8999])) (load (addr y [8999])))))")
+    if probe(double, exit_code=42)["arena_reserve"] != "24576":
+        raise SystemExit("multiple calls need two buffers")
+    roots = big.replace("@main", "@test.NAME").replace(" 42)", " 0)")
+    if probe(roots.replace("NAME", "a") + " " + roots.replace("NAME", "b"), exit_code=0)["arena_reserve"] != "16384":
+        raise SystemExit("independent test roots must reuse arena pages")
+    reject(start + "(let x (slice u8) (new_slice 1 4294963200)) " + read, "arena-capacity-exceeded")
+    reject(start + "(let x (slice u64) (new_slice 1 2305843009213693953)) "
+           "(ret (convert.wrap (load (addr x [0])))))", "arena-capacity-exceeded")
+    reject(start + "(let x (ptr (array u8 2147483648)) (new)) " + read, "signed-bump-immediate-overflow")
+    reject(start + "(let x (slice u8) (new_slice 1 2147483648)) (let y (slice u8) (new_slice 1 2147483648)) "
+           "(ret (add.wrap (load (addr x [0])) (load (addr y [0])))))", "arena-capacity-exceeded")
     probe("; target: windows-x64\n" + empty, "Unknown", "extern-no-contract")
-    probe(start + "(let x (ptr (array u64 536870913)) (new)) (ret (convert.wrap (load (addr x [0])))))",
-          "Refused", "layout-overflow")
+    reject(start + "(let x (ptr (array u64 536870913)) (new)) (ret (convert.wrap (load (addr x [0])))))",
+           "layout-overflow")
     probe("(func @main {:ret u8 :effects [Unsafe]} (let n i64 (syscall 39)) (ret (convert.wrap n)))",
           "Unknown", "syscall-no-contract")
     test = '(func @test.NAME {:ret u8 :effects [State]} (let x (slice u8) (bytes_of (text "abc"))) ' + read
-    if probe(test.replace("NAME", "a") + " " + test.replace("NAME", "b"))["bump"] != "16":
+    test = test.replace("(ret (load (addr x [0])))", "(ret (sub.wrap (load (addr x [0])) 97))")
+    if probe(test.replace("NAME", "a") + " " + test.replace("NAME", "b"), exit_code=0)["bump"] != "16":
         raise SystemExit("test runner failed to account for R15 reset")
+    print("Linux mmap: entry immediate, page rounding, execution, failure and refusal PASS", flush=True)
     print("Application bounds: static, frames, headers, call counts and negative cases PASS", flush=True)
 
 
@@ -260,7 +328,7 @@ def check_mem_report(compiler, src, binary, label):
             args.reverse()
         result = subprocess.run([str(compiler), *args], input=src, capture_output=True, timeout=60)
         page = report.read_text()
-    data, proof = read_memory(page, result.stderr.decode().splitlines())
+    data, proof = read_memory(page, result.stderr.decode().splitlines(), result.stdout)
     source, win, reason, peak, via, overflow, paths, funcs, sites, allocs, effects = data
     if bytes.fromhex(source) != src or win != (label == "tetris-windows") or overflow:
         raise SystemExit(f"{label}: HTML source or platform mismatch")
@@ -318,10 +386,10 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
     k1a_src = scratch_dir / "compiler.fms"
     k1a_zig = scratch_dir / "k1a.zig"
     k1a_bin = scratch_dir / "k1a"
-    common = "\n".join(read_part(f) for f in [*x64_lib, *hm_all, x64 / "k1a_driver.fms"])
+    common = "\n".join(read_part(f) for f in [*x64_lib, *hm_all, x64 / "k1a_driver.fms", x64 / "memory.fms", x64 / "mem_report.fms"])
     # The frozen stage-0 bridge calls a zero-argument entry. Native ELF receives argc/argv.
     k1a_src.write_text(common + "\n" + read_part(x64 / "bootstrap_main.fms"))
-    native = ("memory.fms", "mem_report.fms", "html_report.fms", "k1_main.fms")
+    native = ("html_report.fms", "k1_main.fms")
     compiler_bytes = (common + "\n" + "\n".join(read_part(x64 / f) for f in native)).encode()
 
     subprocess.run([str(fms2zig_bin), "build", str(k1a_src), "-o", str(k1a_zig)], check=True)
