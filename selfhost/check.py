@@ -615,6 +615,18 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
     if rm4.returncode != 0 or rm4.stdout != bytes_b or b"total_ram=" not in rm4.stderr:
         raise SystemExit(f"K1b --jobs=4 --mem-report mismatch (rc={rm4.returncode})")
     print(f"K1b multi-threaded codegen: --jobs=1 == --jobs=2 == --jobs=4 (5x) + --mem-report PASS (sha256={sha_k1b})", flush=True)
+    # Phase 3.3: M:N Work-Stealing CPU benchmark (M=16 tasks on N=1 vs N=4 OS threads -> identical hash + real speedup).
+    t_ws1 = time.perf_counter()
+    r_ws1 = subprocess.run([str(k1b_bin), "--bench-ws=1"], capture_output=True, timeout=30)
+    dt_ws1 = (time.perf_counter() - t_ws1) * 1000
+    t_ws4 = time.perf_counter()
+    r_ws4 = subprocess.run([str(k1b_bin), "--bench-ws=4"], capture_output=True, timeout=30)
+    dt_ws4 = (time.perf_counter() - t_ws4) * 1000
+    if r_ws1.returncode != 0 or r_ws4.returncode != 0 or r_ws1.stdout != r_ws4.stdout or len(r_ws1.stdout.strip()) != 16:
+        raise SystemExit(f"M:N work-stealing bench mismatch: rc1={r_ws1.returncode} rc4={r_ws4.returncode} out1={r_ws1.stdout!r} out4={r_ws4.stdout!r}")
+    if dt_ws4 >= dt_ws1 * 0.75:
+        raise SystemExit(f"M:N work-stealing expected speedup on 4 threads: N=1 {dt_ws1:.1f}ms vs N=4 {dt_ws4:.1f}ms")
+    print(f"M:N work-stealing (M=16): N=1 {dt_ws1:.1f}ms -> N=4 {dt_ws4:.1f}ms ({dt_ws1/dt_ws4:.2f}x speedup, hash={r_ws1.stdout.decode().strip()}) PASS", flush=True)
 
     # 2. Compile & run ALL 15 test packages directly via native K1b (zero Zig calls!)
     total_tests = 0
