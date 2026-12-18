@@ -594,6 +594,12 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
     check_html_paths(k1b_bin)
     check_application(k1b_bin)
     check_mem_report(k1b_bin, compiler_bytes, bytes_b, "K1b")
+    # Phase 3.1: Verify K1b self-compilation is byte-for-byte identical across forward/reverse/evenodd codegen schedules.
+    for order in ("reverse", "evenodd"):
+        r_ord = subprocess.run([str(k1b_bin), f"--codegen-order={order}"], input=compiler_bytes, capture_output=True, timeout=60)
+        if r_ord.returncode != 0 or r_ord.stdout != bytes_b:
+            raise SystemExit(f"K1b codegen-order={order} diverged from forward (rc={r_ord.returncode}, bytes={len(r_ord.stdout)} vs {len(bytes_b)})")
+    print(f"K1b codegen order independence: forward == reverse == evenodd PASS (sha256={sha_k1b})", flush=True)
 
     # 2. Compile & run ALL 15 test packages directly via native K1b (zero Zig calls!)
     total_tests = 0
@@ -810,7 +816,12 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
     if smoke.returncode != 0:
         raise SystemExit(f"tetris-linux headless run failed: rc={smoke.returncode}")
     check_mem_report(k1b_bin, tetris_linux_src, tetris_linux_bin.read_bytes(), "tetris-linux")
-    print(f"tetris-linux (via K1b): PASS ({sz_tl} B, ELF64 dyn libxcb.so.1 + libvulkan.so.1, headless rc=0)", flush=True)
+    tl_bytes = tetris_linux_bin.read_bytes()
+    for order in ("reverse", "evenodd"):
+        r_ord = subprocess.run([str(k1b_bin), f"--codegen-order={order}"], input=tetris_linux_src, capture_output=True, timeout=30)
+        if r_ord.returncode != 0 or r_ord.stdout != tl_bytes:
+            raise SystemExit(f"tetris-linux codegen-order={order} diverged from forward")
+    print(f"tetris-linux (via K1b): PASS ({sz_tl} B, ELF64 dyn libxcb.so.1 + libvulkan.so.1, headless rc=0, order-independent)", flush=True)
 
     # 8b. tetris-windows.exe (native Windows x64 PE32+ GUI: kernel32.dll + user32.dll + vulkan-1.dll)
     tetris_win_src = (
@@ -829,7 +840,11 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
         if imp not in tw_bytes:
             raise SystemExit(f"tetris-windows.exe missing PE import {imp.decode()}")
     check_mem_report(k1b_bin, tetris_win_src, tw_bytes, "tetris-windows")
-    print(f"tetris-windows.exe (via K1b): PASS ({sz_tw} B, PE32+ GUI kernel32.dll + user32.dll + vulkan-1.dll)", flush=True)
+    for order in ("reverse", "evenodd"):
+        r_ord = subprocess.run([str(k1b_bin), f"--codegen-order={order}"], input=tetris_win_src, capture_output=True, timeout=30)
+        if r_ord.returncode != 0 or r_ord.stdout != tw_bytes:
+            raise SystemExit(f"tetris-windows codegen-order={order} diverged from forward")
+    print(f"tetris-windows.exe (via K1b): PASS ({sz_tw} B, PE32+ GUI kernel32.dll + user32.dll + vulkan-1.dll, order-independent)", flush=True)
 
     if output := os.environ.get("K1B_OUT"):
         shutil.copy(k1b_bin, output)
