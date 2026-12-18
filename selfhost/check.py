@@ -9,6 +9,7 @@ Bootstrap flow:
 """
 from pathlib import Path
 import hashlib
+import json
 import os
 import shutil
 import struct
@@ -141,18 +142,79 @@ def compile_k1(compiler_bin, src_bytes, out_path, timeout=30):
     return 0, len(res.stdout), res.stdout
 
 
+def check_html_paths(compiler):
+    import resource
+    import signal
+
+    def limit_file():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (128, 128))
+
+    payload = '</script><script>alert("Ω")</script>&'
+    src = f"; #file {payload}\n(func @main {{:ret u8}} (ret 0))\n".encode()
+    with tempfile.TemporaryDirectory() as work:
+        def run(*args, limit=False):
+            return subprocess.run([str(compiler), *args], input=src, cwd=work, capture_output=True,
+                                  timeout=15, preexec_fn=limit_file if limit else None)
+
+        baseline = run()
+        path = Path(work) / "тест = 1.html"
+        opt = "--report-html=" + path.name
+        html = run(opt)
+        if baseline.returncode or html.returncode or html.stdout != baseline.stdout or html.stderr:
+            raise SystemExit("HTML-only mode changed stdout or stderr")
+        original = path.read_text()
+        if payload in original or payload.encode().hex() not in original or original.count("</script>") != 2:
+            raise SystemExit("HTML source injection or lost input")
+        (Path(work) / "link").symlink_to(path)
+        for args in [("--report-html",), ("--report-html=",), (opt, opt), ("--report-html=" + "a"*4096,)]:
+            p = run(*args)
+            if p.returncode != 5 or not p.stderr:
+                raise SystemExit("invalid HTML option accepted")
+        for dest in [path.name, "link", ".", "missing/out", "/dev/full", "short"]:
+            p = run("--report-html=" + dest, limit=dest == "short")
+            if p.returncode != 6 or not p.stderr or p.stdout != baseline.stdout:
+                raise SystemExit(f"HTML write failure mishandled for {dest}: {p.returncode}")
+        if path.read_text() != original or (Path(work) / "short").exists():
+            raise SystemExit("HTML destination clobbered or partial output left behind")
+        print("HTML: paths, escaping, short write and stdout PASS", flush=True)
+
+
 def check_mem_report(compiler, src, binary, label):
-    result = subprocess.run([str(compiler), "--mem-report"], input=src, capture_output=True, timeout=60)
+    with tempfile.TemporaryDirectory() as tmp:
+        report = Path(tmp) / "memory.html"
+        args = ["--mem-report", f"--report-html={report}"]
+        if label == "cont":
+            args.reverse()
+        result = subprocess.run([str(compiler), *args], input=src, capture_output=True, timeout=60)
+        page = report.read_text()
+    data = page.split("<script type=application/json id=memory>", 1)[1].split("</script>", 1)[0]
+    source, win, reason, peak, via, overflow, paths, funcs, sites, allocs, effects = json.loads(data)
+    if bytes.fromhex(source) != src or win != (label == "tetris-windows") or overflow:
+        raise SystemExit(f"{label}: HTML source or platform mismatch")
     if result.returncode or result.stdout != binary:
         raise SystemExit(f"{label}: --mem-report changed the executable or failed")
     lines = result.stderr.decode().splitlines()
     if not lines or "total_ram=Unknown" not in lines[0]:
         raise SystemExit(f"{label}: missing single-stack report")
     roots = [row for row in lines if row.startswith("root ")]
+    rows = [row for row in lines if row.startswith(("root ", "fn="))]
+    if len(rows) != sum(len(f) >= 12 for f in funcs) or len(allocs) != sum(row.startswith("alloc=") for row in lines):
+        raise SystemExit(f"{label}: HTML live graph differs from text")
+    for row in rows:
+        rec = dict(item.split("=", 1) for item in row.split() if "=" in item)
+        f = funcs[int(rec["fn"])]
+        if (bytes.fromhex(f[0]).decode() != rec["name"] or f[7] != int(rec["frame"])
+                or f[11] != int(rec.get("via", -1)) + 1 or (not f[9] and f[10] != int(rec["stack_bytes"]))):
+            raise SystemExit(f"{label}: HTML frame mismatch at {row}")
     if not roots:
         raise SystemExit(f"{label}: no executable roots")
     if label == "cont":
         fibers = [dict(pair.split("=", 1) for pair in line.split()[1:]) for line in lines if line.startswith("fiber ")]
+        if b"@cont.Step".hex() not in effects:
+            raise SystemExit("HTML missing user effects")
+        if [s[4] for s in sites] != [int(row["reserved"]) for row in fibers]:
+            raise SystemExit("HTML fiber reservations differ from text")
         sized = [row for row in fibers if row["status"] == "Fits"]
         unknown = [row for row in fibers if row["status"] == "Unknown"]
         if len(sized) < 2 or not unknown:
@@ -169,7 +231,7 @@ def check_mem_report(compiler, src, binary, label):
         if label.startswith("tetris") and not any("reason=extern-no-contract" in row for row in lines):
             raise SystemExit(f"{label}: missing external call diagnostics")
     bounded = sum("status=Bounded" in line for line in lines)
-    print(f"{label}: --mem-report PASS ({bounded} bounded functions, stdout identical)", flush=True)
+    print(f"{label}: --mem-report + HTML PASS ({bounded} bounded functions, stdout identical)", flush=True)
 
 
 t_start = time.time()
@@ -187,7 +249,7 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
     common = "\n".join(read_part(f) for f in [*x64_lib, *hm_all, x64 / "k1a_driver.fms", x64 / "mem_report.fms"])
     # The frozen stage-0 bridge calls a zero-argument entry. Native ELF receives argc/argv.
     k1a_src.write_text(common + "\n" + read_part(x64 / "bootstrap_main.fms"))
-    compiler_bytes = (common + "\n" + read_part(x64 / "k1_main.fms")).encode()
+    compiler_bytes = (common + "\n" + read_part(x64 / "html_report.fms") + "\n" + read_part(x64 / "k1_main.fms")).encode()
 
     subprocess.run([str(fms2zig_bin), "build", str(k1a_src), "-o", str(k1a_zig)], check=True)
     subprocess.run([*zig, "build-exe", *opt_flags, str(k1a_zig), f"-femit-bin={k1a_bin}"], check=True)
@@ -207,6 +269,7 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
         raise SystemExit(f"K1 fixed-point mismatch: sha256(K1b)={sha_k1b} != sha256(K1c)={sha_k1c}")
     print(f"K1 fixed-point: K1a -> K1b == K1c PASS (bytes={sz_b}, sha256={sha_k1b})", flush=True)
 
+    check_html_paths(k1b_bin)
     check_mem_report(k1b_bin, compiler_bytes, bytes_b, "K1b")
 
     # 2. Compile & run ALL 15 test packages directly via native K1b (zero Zig calls!)
