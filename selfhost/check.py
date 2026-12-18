@@ -180,6 +180,78 @@ def check_html_paths(compiler):
         print("HTML: paths, escaping, short write and stdout PASS", flush=True)
 
 
+def read_memory(page, lines):
+    raw = page.split("<script type=application/json id=memory>", 1)[1].split("</script>", 1)[0]
+    data = json.loads(raw)
+    status, why, total, ro, link, rw, runtime, bump, headers, owner, file, line, site, layout_type = data[-1]
+    result = dict(pair.split("=", 1) for row in lines[:2] for pair in row.split() if "=" in pair)
+    state = bytes.fromhex(status).decode()
+    reason = bytes.fromhex(why).decode()
+    if (result["total_ram"] != state or result.get("reason", "proven") != reason
+            or [ro, link, rw, runtime] != [int(result[k]) for k in ("rodata", "link_data", "zero_globals", "runtime")]
+            or runtime != 4096 or state not in ("Bounded", "Unknown", "Refused")):
+        raise SystemExit("HTML and text application bounds disagree")
+    if state == "Bounded":
+        stack = int(next(tok.split("=")[1] for tok in lines[3].split() if tok.startswith("stack_bytes=")))
+        if (total != int(result["total_bytes"]) or bump != int(result["bump"])
+                or headers != int(result["headers_in_bump"]) or not 0 <= headers <= bump
+                or total != ro + link + rw + runtime + bump + stack):
+            raise SystemExit("application components do not add up")
+    elif (total is not None or bump is not None or headers is not None or "total_bytes" in result
+          or "at" not in result or (owner and int(result["fn"]) != owner - 1)
+          or (layout_type and int(result["high_type"]) != layout_type)
+          or (site and int(result["inst"]) != site - 1) or (line and not result["at"].endswith(f":{line}"))):
+        raise SystemExit("missing application witness or spurious numeric bound")
+    return data[:-1], result
+
+
+def check_application(compiler):
+    def probe(src, state="Bounded", reason="proven"):
+        with tempfile.TemporaryDirectory() as work:
+            page = Path(work) / "app.html"
+            res = subprocess.run([compiler, "--report-html=" + str(page), "--mem-report"],
+                                 input=src.encode(), capture_output=True, check=True, timeout=15)
+            _, row = read_memory(page.read_text(), res.stderr.decode().splitlines())
+            if row["total_ram"] != state or row.get("reason", "proven") != reason:
+                raise SystemExit(f"unexpected application proof {row} for {src}")
+            return row
+
+    empty = "(func @main {:ret u8} (ret 0))"
+    if probe(empty)["total_bytes"] != "4112" or probe("(global @a u8) " + empty)["total_bytes"] != "4120":
+        raise SystemExit("expected 4096 runtime + 16 stack + optionally 8 aligned global bytes")
+    start = "(func @main {:ret u8 :effects [Alloc State]} "
+    read = "(ret (load (addr x [0]))))"
+    literal = probe(start + '(let x (slice u8) (bytes_of (text "abc"))) ' + read)
+    if (literal["rodata"], literal["bump"], literal["headers_in_bump"]) != ("8", "16", "16"):
+        raise SystemExit("literal storage or hidden header missing")
+    local = probe(start + "(let x (slice u8) (new_slice 9 9)) (store (addr x [0]) 42) " + read)
+    if local["bump"] != "16":
+        raise SystemExit("promoted buffer charged twice or fat header missing")
+    helper = ("(func @mk {:params [[n usize]] :ret (slice u8) :effects [Alloc State]} "
+              "(if (= n 0) (do (ret (new_slice 1 1)))) (ret (new_slice 9 9))) ")
+    calls = start + "(let x (slice u8) (call @mk 9)) "
+    once = probe(helper + calls + read)
+    twice = probe(helper + calls + "(let y (slice u8) (call @mk 9)) "
+                  "(ret (add.wrap (load (addr x [0])) (load (addr y [0])))))")
+    # Forward branch sum: align8(1) + align8(9) + two fat headers per invocation.
+    if once["bump"] != "56" or twice["bump"] != "112" or twice["headers_in_bump"] != "64":
+        raise SystemExit("direct call multiplicity lost")
+    probe(helper.replace("9 9", "n n") + calls + read, "Unknown", "dynamic-bump-count")
+    probe(start + "(loop [[i u32 0]] (if (>= i 3) (do (break))) (let x (slice u8) (new_slice 9 9)) "
+          "(store (addr x [0]) 42) (next (add.wrap i 1))) (ret 0))", "Unknown", "loop-bump-multiplicity")
+    probe("(func @main {:ret u8} (ret (call @main)))", "Unknown", "unbounded-recursion")
+    probe(start + "(let x (slice u8) (new_slice 1 2147483648)) " + read, "Refused", "memory-range-overflow")
+    probe("; target: windows-x64\n" + empty, "Unknown", "extern-no-contract")
+    probe(start + "(let x (ptr (array u64 536870913)) (new)) (ret (convert.wrap (load (addr x [0])))))",
+          "Refused", "layout-overflow")
+    probe("(func @main {:ret u8 :effects [Unsafe]} (let n i64 (syscall 39)) (ret (convert.wrap n)))",
+          "Unknown", "syscall-no-contract")
+    test = '(func @test.NAME {:ret u8 :effects [State]} (let x (slice u8) (bytes_of (text "abc"))) ' + read
+    if probe(test.replace("NAME", "a") + " " + test.replace("NAME", "b"))["bump"] != "16":
+        raise SystemExit("test runner failed to account for R15 reset")
+    print("Application bounds: static, frames, headers, call counts and negative cases PASS", flush=True)
+
+
 def check_mem_report(compiler, src, binary, label):
     with tempfile.TemporaryDirectory() as tmp:
         report = Path(tmp) / "memory.html"
@@ -188,15 +260,15 @@ def check_mem_report(compiler, src, binary, label):
             args.reverse()
         result = subprocess.run([str(compiler), *args], input=src, capture_output=True, timeout=60)
         page = report.read_text()
-    data = page.split("<script type=application/json id=memory>", 1)[1].split("</script>", 1)[0]
-    source, win, reason, peak, via, overflow, paths, funcs, sites, allocs, effects = json.loads(data)
+    data, proof = read_memory(page, result.stderr.decode().splitlines())
+    source, win, reason, peak, via, overflow, paths, funcs, sites, allocs, effects = data
     if bytes.fromhex(source) != src or win != (label == "tetris-windows") or overflow:
         raise SystemExit(f"{label}: HTML source or platform mismatch")
     if result.returncode or result.stdout != binary:
         raise SystemExit(f"{label}: --mem-report changed the executable or failed")
     lines = result.stderr.decode().splitlines()
-    if not lines or "total_ram=Unknown" not in lines[0]:
-        raise SystemExit(f"{label}: missing single-stack report")
+    if proof["total_ram"] != "Unknown" or (label == "cont" and proof["reason"] != "fiber-lifetime-unproven"):
+        raise SystemExit(f"{label}: unexpected application proof")
     roots = [row for row in lines if row.startswith("root ")]
     rows = [row for row in lines if row.startswith(("root ", "fn="))]
     if len(rows) != sum(len(f) >= 12 for f in funcs) or len(allocs) != sum(row.startswith("alloc=") for row in lines):
@@ -246,10 +318,11 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
     k1a_src = scratch_dir / "compiler.fms"
     k1a_zig = scratch_dir / "k1a.zig"
     k1a_bin = scratch_dir / "k1a"
-    common = "\n".join(read_part(f) for f in [*x64_lib, *hm_all, x64 / "k1a_driver.fms", x64 / "mem_report.fms"])
+    common = "\n".join(read_part(f) for f in [*x64_lib, *hm_all, x64 / "k1a_driver.fms"])
     # The frozen stage-0 bridge calls a zero-argument entry. Native ELF receives argc/argv.
     k1a_src.write_text(common + "\n" + read_part(x64 / "bootstrap_main.fms"))
-    compiler_bytes = (common + "\n" + read_part(x64 / "html_report.fms") + "\n" + read_part(x64 / "k1_main.fms")).encode()
+    native = ("memory.fms", "mem_report.fms", "html_report.fms", "k1_main.fms")
+    compiler_bytes = (common + "\n" + "\n".join(read_part(x64 / f) for f in native)).encode()
 
     subprocess.run([str(fms2zig_bin), "build", str(k1a_src), "-o", str(k1a_zig)], check=True)
     subprocess.run([*zig, "build-exe", *opt_flags, str(k1a_zig), f"-femit-bin={k1a_bin}"], check=True)
@@ -270,6 +343,7 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
     print(f"K1 fixed-point: K1a -> K1b == K1c PASS (bytes={sz_b}, sha256={sha_k1b})", flush=True)
 
     check_html_paths(k1b_bin)
+    check_application(k1b_bin)
     check_mem_report(k1b_bin, compiler_bytes, bytes_b, "K1b")
 
     # 2. Compile & run ALL 15 test packages directly via native K1b (zero Zig calls!)
