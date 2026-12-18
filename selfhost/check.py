@@ -468,6 +468,12 @@ def check_application(compiler):
     roots = big.replace("@main", "@test.NAME").replace(" 42)", " 0)")
     if probe(roots.replace("NAME", "a") + " " + roots.replace("NAME", "b"), exit_code=0)["arena_reserve"] != "16384":
         raise SystemExit("independent test roots must reuse arena pages")
+    # Keep the capacity visible to the static memory planner, even for
+    # signed literals and large aggregates that overflow a 32-bit product.
+    for setup in ("(let x (slice u8) (new_slice 0 18446744073709551615))",
+                  "(let c i64 2305843009213693952) (let x (slice u64) (new_slice 0 c))",
+                  "(let x (slice (array u8 2147483649)) (new_slice 2 2))"):
+        reject(start + setup + " (ret 0))", "arena-capacity-exceeded")
     reject(start + "(let x (slice u8) (new_slice 1 4294963208)) " + read, "arena-capacity-exceeded")
     reject(start + "(let x (slice u64) (new_slice 1 2305843009213693953)) "
            "(ret (convert.wrap (load (addr x [0])))))", "arena-capacity-exceeded")
@@ -801,6 +807,57 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as scratch:
         if "ud2" in user_code(clean) or "ud2" not in code or "\tja " not in code:
             raise SystemExit("unexpected slice trap in disassembly")
     print("Slice construction: inclusive endpoints, cap, nested views, widths, overflow and unused results PASS", flush=True)
+
+    # A view retains its element type, including through aliases and pointers.
+    def allocation_case(label, body, expected, result="0", prefix=""):
+        src = prefix + "(func @main {:ret u8 :effects [Alloc State]} " + body + " (ret " + result + "))"
+        if expected is None:
+            bad = subprocess.run([str(k1b_bin)], input=src.encode(), capture_output=True, timeout=10)
+            if bad.returncode != 3 or bad.stdout:
+                raise SystemExit(f"{label}: expected validation failure without output, got {bad.returncode}")
+            return
+        _, rc = run_native_fms("allocation_" + label, src)
+        if rc != expected:
+            raise SystemExit(f"{label}: exit {rc}, expected {expected}")
+
+    for n, (setup, kind) in enumerate((
+        (buf, "(slice u64)"), (buf, "(slice i8)"), (buf, "u64"),
+        (arr, "(slice u16)"), ("(let a (ptr u32) (new))", "(slice u8)"),
+        ("(let a (array u32 4) (zero))", "(slice f32)"),
+        ("(let a u32 0)", "(slice u8)"), ('(let a str (text "abcd"))', "(slice u64)"),
+        ('(let a bytes (bytes_of (text "abcd")))', "(slice u16)"),
+    )):
+        allocation_case(f"type_{n}", setup + f" (let s {kind} (slice a 0 4))", None)
+    for n, body in enumerate(("(let a u64 (new_slice 1 1))", "(let a (slice u8) (new_slice false 1))",
+                              "(let a (slice u8) (new_slice 0 true))")):
+        allocation_case(f"bad_new_{n}", body, None)
+    allocation_case("aliases", "(let a @Buf (new_slice 4 4)) (let s (slice u8) (slice a 1 4))", 3,
+                    "(convert.wrap (len s))", "(type @Byte u8) (type @Buf (slice @Byte)) ")
+    allocation_case("ptr", "(let a (ptr u32) (new)) (store a 42) (let s (slice u32) (slice a 0 1))",
+                    42, "(convert.wrap (load (addr s [0])))")
+    allocation_case("aggregate", "(let a (slice @Pair) (new_slice 2 2)) "
+                    "(let b (slice u64) (new_slice 2 2)) (store (addr b [1]) 42) "
+                    "(store (addr a [1] .B) 9)", 42, "(convert.wrap (load (addr b [1])))",
+                    "(type @Pair (struct [A u64] [B u64])) ")
+    allocation_case("too_long", "(let a (slice u8) (new_slice 5 4))", -4)
+    allocation_case("empty", "(let a (slice u8) (new_slice 0 0))", 0, "(convert.wrap (len a))")
+    allocation_case("spare", "(let a (slice u8) (new_slice 2 4))", 2, "(convert.wrap (len a))")
+
+    # Load through slots to keep these checks dynamic, including the cases
+    # where multiplication or the subsequent +7 alone would wrap to zero.
+    for label, ty, count, cap, elem, rc in (
+        ("equal", "i32", "3", "3", "u8", 3), ("zero", "i16", "0", "0", "u16", 0),
+        ("negative_len", "i8", "(sub.wrap 0 1)", "4", "u8", -4),
+        ("negative_cap", "i64", "0", "(sub.wrap 0 1)", "u8", -4),
+        ("length", "u32", "5", "4", "u8", -4),
+        ("multiply", "u64", "0", "2305843009213693952", "u64", -4),
+        ("align", "usize", "0", "18446744073709551615", "u8", -4),
+        ("arena", "usize", "0", "4294967296", "u8", -4),
+    ):
+        allocation_case(label, f"(let p (ptr {ty}) (new)) (let q (ptr {ty}) (new)) "
+                        f"(store p {count}) (store q {cap}) (let a (slice {elem}) (new_slice (load p) (load q)))",
+                        rc, "0" if rc < 0 else "(convert.wrap (len a))")
+    print("Slice types and new_slice: aliases, stride, signed counts, length, capacity and overflow PASS", flush=True)
 
     arr_tpl = (
         "(func @get {:params [[a (ptr (array u64 4))] [i usize]] :ret u64 :effects [State]} "
