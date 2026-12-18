@@ -203,8 +203,9 @@ def read_memory(page, lines, binary):
                   for line in lines if line.startswith("loop_block=")]
     if len(loops) != len(text_loops):
         raise SystemExit("HTML and text loop counts disagree")
-    for (bid, fid, each, hdr, visits, _, _), row in zip(loops, text_loops):
+    for (bid, fid, each, hdr, visits, _, _, upper), row in zip(loops, text_loops):
         if ([bid, fid, each, hdr] != [int(row[k]) for k in ("loop_block", "fn", "bump_per_visit", "headers_per_visit")]
+                or row["visit_kind"] != ("unknown" if visits is None else "upper" if upper else "exact")
                 or row["visits"] != ("Unknown" if visits is None else str(visits))):
             raise SystemExit("HTML and text loop evidence disagree")
     result["loops"] = loops
@@ -306,7 +307,7 @@ def check_application(compiler):
             "(next (add.wrap i 1))) (ret 0))")
     for n in (0, 1, 3):
         row = probe(loop.replace("i 3", f"i {n}"), exit_code=0)
-        if int(row["bump"]) != n * 32 or [x[2:5] for x in row["loops"]] != [[32, 16, n]]:
+        if any(x[7] for x in row["loops"]) or int(row["bump"]) != n * 32 or [x[2:5] for x in row["loops"]] != [[32, 16, n]]:
             raise SystemExit("incorrect loop visit count")
     stepped = loop.replace("u32 0", "usize 2").replace("i 3", "i 11").replace("i 1)", "i 4)")
     if probe(stepped, exit_code=0)["bump"] != "96":
@@ -314,6 +315,11 @@ def check_application(compiler):
     multi = loop.replace("i 3", "i 4").replace("9 9", "9000 9000").replace("x [0]", "x [8999]")
     if probe(multi, exit_code=0, limit=True)["arena_reserve"] != "40960":
         raise SystemExit("multi-page loop reservation")
+    for early in (multi.replace("(let x", "(if (= i 1) (do (break))) (let x"),
+                  multi.replace("(next", "(if (= i 2) (do (break))) (next")):
+        row = probe(early, exit_code=0, limit=True)
+        if row["arena_reserve"] != "40960" or [(x[4], x[7]) for x in row["loops"]] != [(4, 1)]:
+            raise SystemExit("early exit requires a four-visit upper bound")
     called = helper + loop.replace("(new_slice 9 9)", "(call @mk 9)")
     row = probe(called, exit_code=0)
     if row["bump"] != "168" or row["headers_in_bump"] != "96":
@@ -335,7 +341,7 @@ def check_application(compiler):
         loop.replace("i 1)", "i 0)"),
         loop.replace("u32 0", "u32 4294967294").replace("i 3", "i 4294967295").replace("i 1)", "i 2)"),
         loop.replace("u32 0", "i32 2147483646").replace("i 3", "i 2147483647").replace("i 1)", "i 2)"),
-        loop.replace("(let x", "(if (= i 1) (do (break))) (let x"),
+        loop.replace("(next", "(if (= i 1) (do (next i))) (next"),
         loop.replace("(loop", init + "(loop").replace("i 3", "i (convert.wrap (load (addr init [4999])))"),
         loop.replace("i 1", "i (convert.wrap (load (addr x [0])))"),
         loop.replace("(let x", "(loop [[j u32 0]] (if (>= j 2) (do (break))) (let x")
@@ -397,6 +403,16 @@ def check_mem_report(compiler, src, binary, label):
     lines = result.stderr.decode().splitlines()
     if proof["total_ram"] != "Unknown" or (label == "cont" and proof["reason"] != "fiber-lifetime-unproven"):
         raise SystemExit(f"{label}: unexpected application proof")
+    if label == "K1b" or label.startswith("tetris-"):
+        expected = ("ir.StrPool.Intern", 127, 32, 32768) if label == "K1b" else ("tetris.fits", 201, 232, 4)
+        loops = proof["loops"]
+        if not any((bytes.fromhex(funcs[f][0]).decode(), line, each, n) == expected and upper
+                   for _, f, each, _, n, _, line, upper in loops):
+            raise SystemExit(f"{label}: missing upper bound for {expected}")
+        unknown = sum(x[4] is None for x in loops)
+        upper = sum(x[7] for x in loops)
+        table = next(line for line in lines if line.startswith("cost_table "))
+        print(f"{label} loops: upper={upper} exact={len(loops)-unknown-upper} unknown={unknown} {table}", flush=True)
     roots = [row for row in lines if row.startswith("root ")]
     rows = [row for row in lines if row.startswith(("root ", "fn="))]
     if len(rows) != sum(len(f) >= 12 for f in funcs) or len(allocs) != sum(row.startswith("alloc=") for row in lines):
